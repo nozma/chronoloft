@@ -4,8 +4,9 @@ from flask import Blueprint, request, jsonify, current_app
 from sqlalchemy import event
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import SQLAlchemyError
-from ..models import ExternalRecordRequest, ExternalRecordRevision, Record, StopwatchSession
+from ..models import Activity, ExternalRecordRequest, ExternalRecordRevision, Record, StopwatchSession
 from .. import db
+from ..transactions import sqlite_transaction
 
 record_bp = Blueprint('record', __name__)
 
@@ -14,6 +15,11 @@ def apply_record_fields(record, data):
     for field in ('activity_id', 'value', 'created_at', 'memo'):
         if field in data:
             setattr(record, field, data[field])
+
+
+def activity_exists(activity_id):
+    return (type(activity_id) is int and 0 < activity_id <= 9223372036854775807
+            and db.session.get(Activity, activity_id) is not None)
 
 
 @event.listens_for(Record, 'after_insert')
@@ -76,19 +82,22 @@ def create_record():
         return jsonify({'error': 'activity_id と value は必須です'}), 400
 
     try:
-        record_kwargs = {
-            'activity_id': data['activity_id'],
-            'value': data['value'],
-            'memo': data.get('memo')
-        }
-        if 'created_at' in data:
-            import datetime
-            record_kwargs['created_at'] = datetime.datetime.fromisoformat(data['created_at'])
+        with sqlite_transaction(write=True):
+            if not activity_exists(data['activity_id']):
+                return jsonify({'error': 'Activity not found'}), 404
+            record_kwargs = {
+                'activity_id': data['activity_id'],
+                'value': data['value'],
+                'memo': data.get('memo')
+            }
+            if 'created_at' in data:
+                import datetime
+                record_kwargs['created_at'] = datetime.datetime.fromisoformat(data['created_at'])
 
-        new_record = Record(**record_kwargs)
-        db.session.add(new_record)
-        db.session.commit()
-        return jsonify({'message': 'Record created', 'id': new_record.id}), 201
+            new_record = Record(**record_kwargs)
+            db.session.add(new_record)
+            db.session.commit()
+            return jsonify({'message': 'Record created', 'id': new_record.id}), 201
     except SQLAlchemyError as e:
         current_app.logger.error("Error in get_records: %s", e, exc_info=True)
         db.session.rollback()
@@ -100,18 +109,20 @@ def update_record(record_id):
     if not data:
         return jsonify({'error': 'No input data provided'}), 400
 
-    record = Record.query.get(record_id)
-    if record is None:
-        return jsonify({'error': 'Record not found'}), 404
-
     try:
-        if 'created_at' in data:
-            import datetime
-            # ここでは ISO 8601 形式で送信されることを前提とする
-            data['created_at'] = datetime.datetime.fromisoformat(data['created_at'])
-        apply_record_fields(record, data)
-        db.session.commit()
-        return jsonify({'message': 'Record updated'}), 200
+        with sqlite_transaction(write=True):
+            record = db.session.get(Record, record_id)
+            if record is None:
+                return jsonify({'error': 'Record not found'}), 404
+            if 'activity_id' in data and not activity_exists(data['activity_id']):
+                return jsonify({'error': 'Activity not found'}), 404
+            if 'created_at' in data:
+                import datetime
+                # ここでは ISO 8601 形式で送信されることを前提とする
+                data['created_at'] = datetime.datetime.fromisoformat(data['created_at'])
+            apply_record_fields(record, data)
+            db.session.commit()
+            return jsonify({'message': 'Record updated'}), 200
     except SQLAlchemyError as e:
         current_app.logger.error("Error in get_records: %s", e, exc_info=True)
         db.session.rollback()
@@ -119,14 +130,14 @@ def update_record(record_id):
 
 @record_bp.route('/api/records/<int:record_id>', methods=['DELETE'])
 def delete_record(record_id):
-    record = Record.query.get(record_id)
-    if record is None:
-        return jsonify({'error': 'Record not found'}), 404
-
     try:
-        db.session.delete(record)
-        db.session.commit()
-        return jsonify({'message': 'Record deleted'}), 200
+        with sqlite_transaction(write=True):
+            record = db.session.get(Record, record_id)
+            if record is None:
+                return jsonify({'error': 'Record not found'}), 404
+            db.session.delete(record)
+            db.session.commit()
+            return jsonify({'message': 'Record deleted'}), 200
     except SQLAlchemyError as e:
         current_app.logger.error("Error in get_records: %s", e, exc_info=True)
         db.session.rollback()

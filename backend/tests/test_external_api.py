@@ -1,6 +1,7 @@
 import datetime as dt
 import uuid
 from unittest.mock import patch
+from sqlalchemy import event
 from test_backend import DatabaseTestCase
 from app import db
 from app.models import Activity, ActivityGroup, ActivityUnitType, ExternalRecordRequest, ExternalRecordRevision, Record
@@ -72,6 +73,45 @@ class ExternalApiTests(DatabaseTestCase):
         self.assertEqual(self.post('/sessions', {'activity_id': self.activity_id}, key='second').status_code, 409)
         self.assertEqual(self.post('/sessions/' + first['id'] + '/finish', {'revision': 999}).status_code, 409)
         self.assertEqual(Record.query.count(), 0)
+
+    def test_screen_activity_mutations_check_running_session_inside_write_transaction(self):
+        item = self.start().json['item']
+        self.assertEqual(item['activity_id'], self.activity_id)
+        url = f'/api/activities/{self.activity_id}'
+        for method, path, data in [('PUT', url, {'unit': 'count'}), ('DELETE', url, None),
+                                   ('PUT', url + '/tags', {'tag_ids': []})]:
+            with self.subTest(method=method, path=path):
+                statements = []
+
+                def capture(connection, cursor, statement, parameters, context, executemany):
+                    statements.append(statement)
+
+                engine = db.engine
+                event.listen(engine, 'before_cursor_execute', capture)
+                try:
+                    response = self.client.open(path, method=method, json=data)
+                finally:
+                    event.remove(engine, 'before_cursor_execute', capture)
+                self.assertEqual(response.status_code, 409, response.json)
+                session_read = next(i for i, statement in enumerate(statements) if 'FROM stopwatch_session' in statement)
+                self.assertLess(statements.index('BEGIN IMMEDIATE'), session_read)
+        self.assertEqual(self.get('/sessions/active').json['items'][0]['id'], item['id'])
+
+    def test_explicit_end_does_not_treat_later_record_in_same_minute_as_intervening(self):
+        previous = Record(activity_id=self.activity_id, value=10, memo='同じ',
+                          created_at=dt.datetime(2026, 1, 1, 9, 59))
+        after_end = Record(activity_id=self.activity_id, value=1, memo='終了より後',
+                           created_at=dt.datetime(2026, 1, 1, 10, 30, 45))
+        db.session.add_all((previous, after_end))
+        db.session.commit()
+        now = dt.datetime(2026, 1, 1, 10, 30, 55, tzinfo=dt.timezone.utc).timestamp()
+        with patch('app.routes.stopwatch_routes.time.time', return_value=now):
+            item = self.start(started_at='2026-01-01T10:01:00Z', memo='同じ').json['item']
+            result = self.post(f"/sessions/{item['id']}/finish", {
+                'revision': item['revision'], 'ended_at': '2026-01-01T10:30:15Z'})
+        self.assertEqual(result.status_code, 200, result.json)
+        self.assertEqual(result.json['item']['record_id'], previous.id)
+        self.assertEqual((previous.value, after_end.value, Record.query.count()), (41, 1, 2))
 
     def test_invalid_dates(self):
         for value in ('2026-01-01T10:00:00', 'yesterday', '9999-01-01T00:00:00Z', None, 123):
@@ -213,6 +253,39 @@ class ExternalApiTests(DatabaseTestCase):
     def test_invalid_activity_ids(self):
         for value in (True, -1, 0, '1', 10**400):
             self.assertEqual(self.post('/records', dict(activity_id=value, value=1)).status_code, 400)
+
+    def test_replayed_starts_and_records_survive_activity_deactivation(self):
+        begin = dict(activity_id=self.activity_id, started_at='2026-01-01T09:00:00Z')
+        session = self.post('/sessions', begin, key='start-replay').json['item']
+        self.assertEqual(self.post(f"/sessions/{session['id']}/finish",
+                                   dict(revision=session['revision'], ended_at='2026-01-01T09:30:00Z')).status_code, 200)
+        payload = dict(activity_id=self.activity_id, value=20)
+        record = self.post('/records', payload, key='record-replay').json['id']
+        item = self.get(f'/activities/{self.activity_id}').json['item']
+        self.assertEqual(self.manage('PATCH', self.activity_id,
+                                     dict(revision=item['revision'], is_active=False)).status_code, 200)
+        replay = self.post('/sessions', begin, key='start-replay')
+        self.assertEqual(replay.status_code, 200, replay.json)
+        self.assertEqual((replay.json['item']['id'], replay.json['item']['status']), (session['id'], 'completed'))
+        replay = self.post('/records', payload, key='record-replay')
+        self.assertEqual((replay.status_code, replay.json['id']), (200, record))
+        self.assertEqual(Record.query.count(), 2)
+
+    def test_unpaired_unicode_is_rejected_without_consuming_the_request_key(self):
+        for path, data in (('/sessions', {}), ('/records', {'value': 10})):
+            body = dict(activity_id=self.activity_id, **data)
+            invalid = self.post(path, {**body, 'memo': '\ud800'}, key='unicode-test')
+            self.assertEqual(invalid.status_code, 400, invalid.json)
+            self.assertEqual(self.post(path, body, key='unicode-test').status_code, 201)
+
+    def test_old_screen_cannot_save_a_record_for_an_activity_deleted_by_external_api(self):
+        target = self.create_activity().json['item']['id']
+        preview = self.preview(target)
+        existing = self.make_record()
+        self.assertEqual(self.manage('DELETE', target, dict(confirmation=preview['confirmation'])).status_code, 200)
+        self.assertEqual(self.client.post('/api/records', json=dict(activity_id=target, value=12)).status_code, 404)
+        self.assertEqual(self.client.put(f'/api/records/{existing}', json=dict(activity_id=target)).status_code, 404)
+        self.assertEqual(Record.query.one().activity_id, self.activity_id)
 
     def manage(self, method, activity_id, data):
         return self.client.open(f'/api/external/v1/activities/{activity_id}', method=method,

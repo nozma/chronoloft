@@ -12,6 +12,7 @@ from sqlalchemy import inspect
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .. import db
 from ..models import Activity, ActivityUnitType, LocalSetting, Record, StopwatchDevice, StopwatchSession
+from ..transactions import sqlite_transaction
 from . import discord_routes
 
 stopwatch_bp = Blueprint('stopwatch', __name__)
@@ -237,7 +238,10 @@ def list_stopwatches():
 @stopwatch_bp.post('/api/stopwatches')
 @database_errors
 def start_stopwatch():
-    return start_session(request.get_json(silent=True), g.chronoloft_local)
+    data = request.get_json(silent=True)
+    # 開始条件の確認中に、別の操作が対象アクティビティを変更・削除するのを防ぐ。
+    with _lock, sqlite_transaction(write=True):
+        return start_session(data, g.chronoloft_local)
 
 
 def start_session(data, is_local, *, before_commit=None, sync_after=True):
@@ -291,7 +295,12 @@ def start_session(data, is_local, *, before_commit=None, sync_after=True):
 @stopwatch_bp.post('/api/stopwatches/<session_id>/<action>')
 @database_errors
 def operate_stopwatch(session_id, action):
-    return operate_session(session_id, action, request.get_json(silent=True))
+    data = request.get_json(silent=True)
+    if action == 'complete':
+        # 別画面の記録編集と、結合候補の取得から保存までを直列にする。
+        with _lock, sqlite_transaction(write=True):
+            return operate_session(session_id, action, data)
+    return operate_session(session_id, action, data)
 
 
 def operate_session(session_id, action, data, *, measured_end_ms=None, before_commit=None):

@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify, current_app
 from ..models import StopwatchSession, Activity, ActivityUnitType, Record, Tag
 from .. import db
+from ..transactions import sqlite_transaction
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.exc import SQLAlchemyError 
 from sqlalchemy import func, desc, inspect
@@ -111,23 +112,21 @@ def update_activity(activity_id):
         return jsonify({'error': 'No input data provided'}), 400
     if 'reading' in data and not valid_reading(data['reading']):
         return jsonify(error='よみがなは160文字以内のひらがなで入力してください。'), 400
-    activity = Activity.query.get(activity_id)
-    if activity is None:
-        return jsonify({'error': 'Activity not found'}), 404
-    if has_active_stopwatch(activity_id):
-        return jsonify(error='計測中のアクティビティは変更・削除できません。'), 409
-
-    if 'unit' in data:
-        if data['unit'] is not None:
-            try:
-                data['unit'] = ActivityUnitType(data['unit'])
-            except ValueError:
-                return jsonify({'error': 'unit の値が不正です'}), 400
-
     try:
-        apply_activity_fields(activity, data)
-        db.session.commit()
-        return jsonify({'message': 'Activity updated'})
+        with sqlite_transaction(write=True):
+            activity = db.session.get(Activity, activity_id)
+            if activity is None:
+                return jsonify({'error': 'Activity not found'}), 404
+            if has_active_stopwatch(activity_id):
+                return jsonify(error='計測中のアクティビティは変更・削除できません。'), 409
+            if 'unit' in data and data['unit'] is not None:
+                try:
+                    data['unit'] = ActivityUnitType(data['unit'])
+                except ValueError:
+                    return jsonify({'error': 'unit の値が不正です'}), 400
+            apply_activity_fields(activity, data)
+            db.session.commit()
+            return jsonify({'message': 'Activity updated'})
     except SQLAlchemyError as e:
         current_app.logger.error("Error in update_activity: %s", e, exc_info=True)
         db.session.rollback()
@@ -135,15 +134,16 @@ def update_activity(activity_id):
 
 @activity_bp.route('/api/activities/<int:activity_id>', methods=['DELETE'])
 def delete_activity(activity_id):
-    activity = Activity.query.get(activity_id)
-    if activity is None:
-        return jsonify({'error': 'Activity not found'}), 404
-    if has_active_stopwatch(activity_id):
-        return jsonify(error='計測中のアクティビティは変更・削除できません。'), 409
     try:
-        db.session.delete(activity)
-        db.session.commit()
-        return jsonify({'message': 'Activity deleted'}), 200
+        with sqlite_transaction(write=True):
+            activity = db.session.get(Activity, activity_id)
+            if activity is None:
+                return jsonify({'error': 'Activity not found'}), 404
+            if has_active_stopwatch(activity_id):
+                return jsonify(error='計測中のアクティビティは変更・削除できません。'), 409
+            db.session.delete(activity)
+            db.session.commit()
+            return jsonify({'message': 'Activity deleted'}), 200
     except IntegrityError as e:
         current_app.logger.error("Error in add_activity: %s", e, exc_info=True)
         db.session.rollback()
@@ -158,24 +158,17 @@ def set_activity_tags(activity_id):
     if not data or 'tag_ids' not in data:
         return jsonify({'error': 'tag_ids is required'}), 400
 
-    activity = Activity.query.get(activity_id)
-    if not activity:
-        return jsonify({'error': 'Activity not found'}), 404
-
-    if has_active_stopwatch(activity_id):
-        return jsonify(error='計測中のアクティビティは変更・削除できません。'), 409
-
-    # 受け取ったタグIDリストを元にタグを再構築
-    new_tag_ids = data['tag_ids']
-    new_tags = Tag.query.filter(Tag.id.in_(new_tag_ids)).all()
-
-    # アクティビティに紐づけるタグを上書き (一旦全部クリアして追加)
-    activity.tags.clear()
-    activity.tags.extend(new_tags)
-
     try:
-        db.session.commit()
-        return jsonify({'message': 'Tags updated successfully'}), 200
+        with sqlite_transaction(write=True):
+            activity = db.session.get(Activity, activity_id)
+            if not activity:
+                return jsonify({'error': 'Activity not found'}), 404
+            if has_active_stopwatch(activity_id):
+                return jsonify(error='計測中のアクティビティは変更・削除できません。'), 409
+            # 受け取ったタグIDで関連付けを上書きする。
+            activity.tags = Tag.query.filter(Tag.id.in_(data['tag_ids'])).all()
+            db.session.commit()
+            return jsonify({'message': 'Tags updated successfully'}), 200
     except SQLAlchemyError as e:
         db.session.rollback()
         return jsonify({'error': str(e)}), 500    

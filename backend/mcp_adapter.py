@@ -13,14 +13,26 @@ class NoRedirect(HTTPRedirectHandler):
 
 class ApiClient:
     def __init__(self, url, token):
-        parsed = urlsplit(url)
-        if (parsed.scheme != 'http' or parsed.hostname not in ('127.0.0.1', 'localhost', '::1')
-                or parsed.username or parsed.password or parsed.path not in ('', '/')
-                or parsed.query or parsed.fragment):
-            raise ValueError('接続先にはローカルHTTPサーバーのURLを指定してください。')
-        if not isinstance(token, str) or len(token) < 32:
-            raise ValueError('32文字以上の外部APIトークンが必要です。')
-        self.url = url.rstrip('/') + '/api/external/v1'
+        url_error = '接続先にはローカルHTTPサーバーのURLを指定してください。'
+        try:
+            parsed = urlsplit(url)
+            port = parsed.port
+        except ValueError:
+            raise ValueError(url_error) from None
+        host = {'127.0.0.1': '127.0.0.1', 'localhost': '127.0.0.1', '::1': '[::1]'}.get(parsed.hostname)
+        if (parsed.scheme != 'http' or host is None or port == 0 or parsed.username is not None
+                or parsed.path not in ('', '/') or parsed.query or parsed.fragment):
+            raise ValueError(url_error)
+        # HTTPヘッダーに使用できない値は、値そのものをエラーへ含めずに拒否する。
+        token_error = 'HTTPヘッダーに使用できる32文字以上の外部APIトークンが必要です。'
+        if not isinstance(token, str) or len(token) < 32 or not token.isprintable():
+            raise ValueError(token_error)
+        try:
+            token.encode('latin-1')
+        except UnicodeError:
+            raise ValueError(token_error) from None
+        address = host if port is None else f'{host}:{port}'
+        self.url = f'http://{address}/api/external/v1'
         self.token = token
         # ローカル向けの認証情報をプロキシやリダイレクト先へ送らない。
         self.opener = build_opener(ProxyHandler({}), NoRedirect())

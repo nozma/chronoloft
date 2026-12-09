@@ -332,6 +332,8 @@ class StopwatchTests(DatabaseTestCase):
         for different_activity in (False, True):
             with self.subTest(different_activity=different_activity):
                 Record.query.delete()
+                # 計測APIを呼ぶ前に、セットアップの書き込みを確定する。
+                db.session.commit()
                 with patch('app.routes.stopwatch_routes.time.time', return_value=1700000000):
                     first = self.start(memo='読書').json['item']
                 with patch('app.routes.stopwatch_routes.time.time', return_value=1700000060):

@@ -170,7 +170,7 @@ def main():
     start.add_argument('--started-at', help='タイムゾーン付きの開始日時')
     start.add_argument('--memo', default='')
 
-    finish = commands.add_parser('finish', help='このAPIから始めた計測を終了して保存')
+    finish = commands.add_parser('finish', help='状態取得でexternally_managedがtrueの計測を終了して保存')
     finish.add_argument('session_id', type=session_id)
     finish.add_argument('--revision', required=True, type=int, help='状態取得で返された更新番号')
     finish.add_argument('--ended-at', help='タイムゾーン付きの終了日時')

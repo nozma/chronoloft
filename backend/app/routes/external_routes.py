@@ -8,17 +8,16 @@ import secrets
 import time
 import unicodedata
 import uuid
-from contextlib import contextmanager
 
 from flask import Blueprint, current_app, g, jsonify, request
 from itsdangerous import BadData, URLSafeTimedSerializer
 from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 from .. import db
 from ..models import (Activity, ActivityGroup, ActivityUnitType, ExternalActivityRequest,
                       ExternalRecordRequest, ExternalRecordRevision, ExternalSessionRequest,
                       Record, StopwatchSession)
+from ..transactions import sqlite_transaction as external_transaction
 from .activity_routes import apply_activity_fields, has_active_stopwatch, new_activity_item, valid_reading
 from .record_routes import apply_record_fields
 from .stopwatch_routes import (_lock, database_errors, managed_main_device_ids, managed_main_session, managed_start_values,
@@ -116,7 +115,11 @@ def key():
 
 
 def fingerprint(data):
-    return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    try:
+        encoded = json.dumps(data, sort_keys=True, ensure_ascii=False).encode()
+    except UnicodeError:
+        raise InvalidInput('invalid_text') from None
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def normalize(value):
@@ -168,16 +171,6 @@ def activity_details(item):
 
 def load_activity(activity_id):
     return db.session.get(Activity, activity_id) if valid_db_id(activity_id) else None
-
-
-@contextmanager
-def external_transaction(*, write):
-    # 確認時の読み取りを揃え、書き込み時は影響確認と更新の間に別の保存を挟ませない。
-    try:
-        db.session.connection().exec_driver_sql('BEGIN IMMEDIATE' if write else 'BEGIN')
-        yield
-    finally:
-        db.session.rollback()
 
 
 def delete_impact(item):
@@ -248,7 +241,6 @@ def create_external_activity():
     if not {'name', 'group_id', 'unit'} <= data.keys():
         raise InvalidInput('activity_fields_required')
     with external_transaction(write=True):
-        fields = activity_fields(data)
         request_key, digest = key(), fingerprint(data)
         previous = db.session.get(ExternalActivityRequest, request_key)
         if previous:
@@ -259,6 +251,7 @@ def create_external_activity():
                 return jsonify(error='created_activity_deleted'), 409
             return jsonify(item=activity_details(item))
 
+        fields = activity_fields(data)
         item = new_activity_item(fields, fields['unit'])
         db.session.add(item)
         db.session.flush()
@@ -346,21 +339,21 @@ def active():
 @database_errors
 def start():
     data = body(('activity_id', 'started_at', 'memo'))
-    item = activity(data)
-    if item.unit != ActivityUnitType.MINUTES:
-        raise InvalidInput('minutes_activity_required')
-    text = memo(data)
-    started = timestamp(data['started_at']).timestamp() * 1000 if 'started_at' in data else None
     request_key = key()
     digest = fingerprint(data)
     session_id = str(uuid.uuid5(NAMESPACE, request_key))
-    with _lock:
+    with _lock, external_transaction(write=True):
         existing = db.session.get(StopwatchSession, session_id)
         if existing:
             previous = db.session.get(ExternalSessionRequest, request_key)
             if not previous or previous.fingerprint != digest:
                 return jsonify(error='idempotency_conflict'), 409
             return jsonify(item=serialize(existing), server_now=time.time() * 1000)
+        item = activity(data)
+        if item.unit != ActivityUnitType.MINUTES:
+            raise InvalidInput('minutes_activity_required')
+        text = memo(data)
+        started = timestamp(data['started_at']).timestamp() * 1000 if 'started_at' in data else None
         # 画面で計測中の項目を外部操作へ暗黙に移さない。
         if StopwatchSession.query.filter_by(activity_id=item.id).filter(StopwatchSession.status.in_(['running', 'confirming'])).first():
             return jsonify(error='activity_already_running'), 409
@@ -371,10 +364,7 @@ def start():
                                                 started if started is not None else time.time() * 1000, text)
         # 入力ハッシュも共通処理のコミットで同時に保存する。
         db.session.add(ExternalSessionRequest(key=request_key, fingerprint=digest))
-        response = start_session(values, is_local=is_local)
-        if isinstance(response, tuple) and response[1] >= 400:
-            db.session.rollback()
-        return response
+        return start_session(values, is_local=is_local)
 
 
 @external_bp.post('/sessions/<session_id>/finish')
@@ -384,21 +374,20 @@ def finish(session_id):
     if type(data.get('revision')) is not int:
         raise InvalidInput('revision_required')
     ended = timestamp(data['ended_at']) if 'ended_at' in data else None
-    with _lock:
+    with _lock, external_transaction(write=True):
         item = db.session.get(StopwatchSession, session_id)
         if not item:
             return jsonify(error='session_not_found'), 404
         if not managed_main_session(item):
             return jsonify(error='external_session_required'), 403
-        values = dict(revision=data['revision'])
+        end_ms = ended.timestamp() * 1000 if ended is not None else None
         if ended is not None:
-            end_ms = ended.timestamp() * 1000
             if end_ms < item.started_at:
                 raise InvalidInput('end_before_start')
-            values.update(created_at=ended.isoformat(), value=(end_ms - item.started_at) / 60000)
         elif item.started_at > time.time() * 1000:
             raise InvalidInput('end_before_start')
-        return operate_session(session_id, 'complete', values)
+        # 指定された停止時刻以後の記録を、同じ分にあっても結合判定に含めない。
+        return operate_session(session_id, 'complete', dict(revision=data['revision']), measured_end_ms=end_ms)
 
 
 def record_value(value):
@@ -430,33 +419,25 @@ def repeat_record(previous, digest):
 @database_errors
 def create_record():
     data = body(('activity_id', 'value', 'created_at', 'memo'))
-    item = activity(data)
-    value = record_value(data.get('value'))
-    text = memo(data)
-    created = timestamp(data['created_at']) if 'created_at' in data else None
-    if item.unit == ActivityUnitType.MINUTES:
-        record_start(created or dt.datetime.now(dt.timezone.utc), value)
     request_key = key()
     digest = fingerprint(data)
-    with _lock:
+    with _lock, external_transaction(write=True):
         previous = db.session.get(ExternalRecordRequest, request_key)
         if previous:
             return repeat_record(previous, digest)
+        item = activity(data)
+        value = record_value(data.get('value'))
+        text = memo(data)
+        created = timestamp(data['created_at']) if 'created_at' in data else None
+        if item.unit == ActivityUnitType.MINUTES:
+            record_start(created or dt.datetime.now(dt.timezone.utc), value)
         record = Record(activity_id=item.id, value=value, memo=text)
         if created is not None:
             record.created_at = created.replace(tzinfo=None)
         db.session.add(record)
         db.session.flush()
         db.session.add(ExternalRecordRequest(key=request_key, fingerprint=digest, record_id=record.id))
-        try:
-            db.session.commit()
-        except IntegrityError:
-            # 別プロセスとの競合でも一方の記録だけを残す。
-            db.session.rollback()
-            previous = db.session.get(ExternalRecordRequest, request_key)
-            if previous:
-                return repeat_record(previous, digest)
-            return jsonify(error='idempotency_conflict'), 409
+        db.session.commit()
         return jsonify(id=record.id), 201
 
 

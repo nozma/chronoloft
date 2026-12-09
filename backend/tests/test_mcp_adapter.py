@@ -10,9 +10,22 @@ from mcp_adapter import ApiClient, NoRedirect, create_server
 class McpClientTests(unittest.TestCase):
     def test_only_local_urls_allowed(self):
         for url in ('https://example.com', 'http://example.com', 'http://localhost.evil',
-                    'http://user:pass@localhost', 'http://localhost/path', 'http://localhost?q=x'):
+                    'http://user:pass@localhost', 'http://@localhost', 'http://localhost/path',
+                    'http://localhost?q=x', 'http://localhost:0', 'http://localhost:65536'):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 ApiClient(url, 'x' * 32)
+
+    def test_uses_numeric_loopback(self):
+        self.assertEqual(ApiClient('http://LOCALHOST:5000/', 'x' * 32).url,
+                         'http://127.0.0.1:5000/api/external/v1')
+        self.assertEqual(ApiClient('http://[::1]:5000', 'x' * 32).url,
+                         'http://[::1]:5000/api/external/v1')
+
+    def test_rejects_invalid_tokens_without_exposing_them(self):
+        for suffix in ('\n', '\x00', '日'):
+            with self.assertRaises(ValueError) as error:
+                ApiClient('http://localhost:5000', 'test-only-value' * 3 + suffix)
+            self.assertNotIn('test-only-value', str(error.exception))
         with self.assertRaises(ValueError):
             ApiClient('http://localhost:5000', '')
 
@@ -55,21 +68,47 @@ class McpToolsTests(unittest.TestCase):
             self.assertEqual(client.call.call_args.args[-1], 'def')
         asyncio.run(check())
 
-    def test_stdio_protocol_initialize_and_list(self):
+    def test_stdio_protocol_reads_and_writes_isolated_api(self):
         import os
         import sys
         from pathlib import Path
+        from threading import Thread
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
+        from app.models import Record
+        from test_local_activity_cli import isolated_server
 
-        async def check():
+        async def check(env):
             parameters = StdioServerParameters(command=sys.executable,
                 args=[str(Path(__file__).resolve().parents[1] / 'mcp_adapter.py')],
-                env={'PYTHONPATH': os.environ.get('PYTHONPATH', ''),
-                     'CHRONOLOFT_EXTERNAL_API_TOKEN': 'test-only-' + 'x' * 32})
+                env={**env, 'PYTHONPATH': os.environ.get('PYTHONPATH', '')})
             async with stdio_client(parameters) as (reader, writer):
                 async with ClientSession(reader, writer) as session:
                     await session.initialize()
-                    result = await session.list_tools()
-                    self.assertEqual(len(result.tools), 5)
-        asyncio.run(asyncio.wait_for(check(), timeout=20))
+                    self.assertEqual(len((await session.list_tools()).tools), 5)
+
+                    async def call(name, **arguments):
+                        result = await session.call_tool(name, arguments)
+                        self.assertFalse(result.isError, result.content)
+                        message, = result.content
+                        return json.loads(message.text)
+
+                    activity, = (await call('search_activities', query='どくしょ'))['items']
+                    started = (await call('start_activity', activity_id=activity['id'], idempotency_key='mcp-start'))['item']
+                    active, = (await call('get_active_sessions'))['items']
+                    self.assertEqual(active['id'], started['id'])
+                    await call('finish_activity', session_id=active['id'], revision=active['revision'])
+                    self.assertEqual((await call('get_active_sessions'))['items'], [])
+                    arguments = dict(activity_id=activity['id'], value=15, idempotency_key='mcp-record')
+                    self.assertEqual(await call('create_record', **arguments), await call('create_record', **arguments))
+
+        with isolated_server() as (app, server, env):
+            listener = Thread(target=server.serve_forever)
+            listener.start()
+            try:
+                asyncio.run(asyncio.wait_for(check(env), timeout=20))
+                with app.app_context():
+                    self.assertEqual(Record.query.count(), 2)
+            finally:
+                server.shutdown()
+                listener.join()
