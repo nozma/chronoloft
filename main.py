@@ -61,10 +61,22 @@ def run_flask(port):
     app = create_app()
     apply_all_migrations(app)
     desktop_state['app'] = app
+    from backend.app.external_scheduler import start_external_scheduler
+    start_external_scheduler(app)
     print(app.instance_path)
     # LAN設定がオフの場合、認証処理が外部端末からの全アクセスを拒否する。
     app.config['LAN_PORT'] = port
     app.run(host='0.0.0.0', port=port)
+
+
+def desktop_start_url(app_url, app):
+    if app is None:
+        return app_url
+    from backend.app.routes.stopwatch_routes import _lock, desktop_stopwatch_device
+    with _lock, app.app_context():
+        device = desktop_stopwatch_device()
+        # ポートが変わってWebViewの保存領域が変わっても、同じ計測端末として復帰する。
+        return f'{app_url}/#chronoloft-device-id={device.id}' if device else app_url
     
 class ApiBridge:
     def __init__(self, app_url):
@@ -79,6 +91,10 @@ class ApiBridge:
         """通常画面とメニューバーが操作する端末を一致させる。"""
         if sys.platform == 'darwin':
             from PyObjCTools import AppHelper
+            from backend.app.routes.stopwatch_routes import bind_desktop_stopwatch_device
+            app = desktop_state.get('app')
+            if not app or not bind_desktop_stopwatch_device(app, device_id):
+                return
             desktop_state['device_id'] = device_id
             if controller := desktop_state.get('menubar'):
                 AppHelper.callAfter(controller.bind_device, device_id)
@@ -203,7 +219,7 @@ if __name__ == '__main__':
     api = ApiBridge(app_url)
     window = webview.create_window(
         title="Chronoloft",
-        url=app_url,
+        url=desktop_start_url(app_url, desktop_state.get('app')),
         js_api=api,   # フロントエンドから呼び出すAPIを登録
         width=1280,
         height=800,

@@ -141,3 +141,56 @@ class StopwatchSession(db.Model):
     revision = db.Column(db.Integer, nullable=False, default=1)
     discord_enabled = db.Column(db.Boolean, nullable=False, default=False)
     record_id = db.Column(db.Integer, nullable=True)
+
+
+class ExternalRecordRequest(db.Model):
+    """外部からの直接記録要求を記録と同じトランザクションで保存する。"""
+    key = db.Column(db.String(64), primary_key=True)
+    fingerprint = db.Column(db.String(64), nullable=False)
+    record_id = db.Column(db.Integer, nullable=False)
+
+
+class ExternalRecordRevision(db.Model):
+    """画面や計測を含む保存操作を区別するための記録の更新番号。"""
+    record_id = db.Column(db.Integer, primary_key=True)
+    revision = db.Column(db.String(32), nullable=False)
+
+
+class ExternalSessionRequest(db.Model):
+    """計測開始の入力を固定し、再送時の内容のすり替えを防ぐ。"""
+    key = db.Column(db.String(64), primary_key=True)
+    fingerprint = db.Column(db.String(64), nullable=False)
+
+
+class ExternalActivityRequest(db.Model):
+    """外部からのアクティビティ作成の再送を識別する。"""
+    key = db.Column(db.String(64), primary_key=True)
+    fingerprint = db.Column(db.String(64), nullable=False)
+    activity_id = db.Column(db.Integer, nullable=False)
+    activity_created_at = db.Column(db.DateTime, nullable=False)
+
+
+class ExternalSchedule(db.Model):
+    """指定時刻に外部計測を始める、または指定した計測を終了する予約。"""
+    id = db.Column(db.String(36), primary_key=True)
+    fingerprint = db.Column(db.String(64), nullable=False)
+    kind = db.Column(db.String(6), nullable=False)
+    due_at = db.Column(db.Float, nullable=False)
+    session_id = db.Column(db.String(36), nullable=False)
+    activity_id = db.Column(db.Integer, nullable=False)
+    activity_created_at = db.Column(db.DateTime)
+    memo = db.Column(db.Text, nullable=False, default='')
+    status = db.Column(db.String(10), nullable=False, default='pending')
+    processed_at = db.Column(db.Float)
+    reason = db.Column(db.String(32))
+    __table_args__ = (db.Index('ix_external_schedule_status_due_at', 'status', 'due_at'),)
+
+
+class ExternalCheckin(db.Model):
+    """1回の計測につき1件だけ残す長時間確認。"""
+    session_id = db.Column(db.String(36), primary_key=True)
+    detected_at = db.Column(db.Float, nullable=False)
+    typical_minutes = db.Column(db.Float, nullable=False)
+    threshold_minutes = db.Column(db.Float, nullable=False)
+    sample_count = db.Column(db.Integer, nullable=False)
+    claimed_at = db.Column(db.Float)

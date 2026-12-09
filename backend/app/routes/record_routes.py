@@ -1,9 +1,40 @@
+import uuid
+
 from flask import Blueprint, request, jsonify, current_app
+from sqlalchemy import event
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import SQLAlchemyError
-from ..models import Record
+from ..models import ExternalRecordRequest, ExternalRecordRevision, Record, StopwatchSession
 from .. import db
 
 record_bp = Blueprint('record', __name__)
+
+
+def apply_record_fields(record, data):
+    for field in ('activity_id', 'value', 'created_at', 'memo'):
+        if field in data:
+            setattr(record, field, data[field])
+
+
+@event.listens_for(Record, 'after_insert')
+@event.listens_for(Record, 'after_update')
+def track_record_revision(mapper, connection, record):
+    table = ExternalRecordRevision.__table__
+    revision = uuid.uuid4().hex
+    connection.execute(insert(table).values(record_id=record.id, revision=revision).on_conflict_do_update(
+        index_elements=[table.c.record_id], set_={'revision': revision}))
+
+
+@event.listens_for(Record, 'after_delete')
+def unlink_deleted_record(mapper, connection, record):
+    # IDが再利用されても、完了計測や再送が別の記録を指さないようにする。
+    revisions = ExternalRecordRevision.__table__
+    connection.execute(revisions.delete().where(revisions.c.record_id == record.id))
+    requests = ExternalRecordRequest.__table__
+    connection.execute(requests.update().where(requests.c.record_id == record.id).values(record_id=0))
+    sessions = StopwatchSession.__table__
+    connection.execute(sessions.update().where(sessions.c.record_id == record.id).values(record_id=None))
+
 
 # GET /api/records: レコード一覧の取得
 @record_bp.route('/api/records', methods=['GET'])
@@ -74,16 +105,11 @@ def update_record(record_id):
         return jsonify({'error': 'Record not found'}), 404
 
     try:
-        if 'activity_id' in data:
-            record.activity_id = data['activity_id']
-        if 'value' in data:
-            record.value = data['value']
         if 'created_at' in data:
             import datetime
             # ここでは ISO 8601 形式で送信されることを前提とする
-            record.created_at = datetime.datetime.fromisoformat(data['created_at'])
-        if 'memo' in data:
-            record.memo = data['memo']
+            data['created_at'] = datetime.datetime.fromisoformat(data['created_at'])
+        apply_record_fields(record, data)
         db.session.commit()
         return jsonify({'message': 'Record updated'}), 200
     except SQLAlchemyError as e:

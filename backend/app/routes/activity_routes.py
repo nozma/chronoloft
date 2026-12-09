@@ -21,6 +21,23 @@ def valid_reading(value):
     return isinstance(value, str) and len(value) <= 160 and re.fullmatch(r'[ぁ-ゖゝゞー]*', value) is not None
 
 
+def has_active_stopwatch(activity_id):
+    return StopwatchSession.query.filter_by(activity_id=activity_id).filter(
+        StopwatchSession.status.in_(('running', 'confirming'))).first() is not None
+
+
+def new_activity_item(data, unit):
+    return Activity(name=data['name'], reading=data.get('reading', ''), group_id=data['group_id'],
+                    unit=unit, asset_key=data.get('asset_key'), is_active=True)
+
+
+def apply_activity_fields(activity, data):
+    # 単位などは呼び出し側で検証・変換してから渡す。
+    for field in ('name', 'reading', 'group_id', 'asset_key', 'unit', 'is_active'):
+        if field in data:
+            setattr(activity, field, data[field])
+
+
 @activity_bp.route('/api/activities', methods=['GET'])
 def get_activities():
     try:
@@ -77,14 +94,7 @@ def add_activity():
     else:
         unit = None
 
-    new_activity = Activity(
-        name=data['name'],
-        reading=data.get('reading', ''),
-        group_id=data['group_id'],
-        unit=unit,
-        asset_key=data.get('asset_key'),
-        is_active=True
-    )
+    new_activity = new_activity_item(data, unit)
     try:
         db.session.add(new_activity)
         db.session.commit()
@@ -104,30 +114,18 @@ def update_activity(activity_id):
     activity = Activity.query.get(activity_id)
     if activity is None:
         return jsonify({'error': 'Activity not found'}), 404
-    if StopwatchSession.query.filter_by(activity_id=activity_id).filter(StopwatchSession.status.in_(['running', 'confirming'])).first():
+    if has_active_stopwatch(activity_id):
         return jsonify(error='計測中のアクティビティは変更・削除できません。'), 409
 
-    if 'reading' in data:
-        activity.reading = data['reading']
-    if 'name' in data:
-        activity.name = data['name']
-    if 'group_id' in data:
-        activity.group_id = data['group_id']
-    if 'asset_key' in data:
-        activity.asset_key = data['asset_key']
     if 'unit' in data:
-        unit_value = data['unit']
-        if unit_value is None:
-            activity.unit = None
-        else:
+        if data['unit'] is not None:
             try:
-                activity.unit = ActivityUnitType(unit_value)
+                data['unit'] = ActivityUnitType(data['unit'])
             except ValueError:
                 return jsonify({'error': 'unit の値が不正です'}), 400
-    if 'is_active' in data:
-        activity.is_active = data['is_active']
 
     try:
+        apply_activity_fields(activity, data)
         db.session.commit()
         return jsonify({'message': 'Activity updated'})
     except SQLAlchemyError as e:
@@ -140,7 +138,7 @@ def delete_activity(activity_id):
     activity = Activity.query.get(activity_id)
     if activity is None:
         return jsonify({'error': 'Activity not found'}), 404
-    if StopwatchSession.query.filter_by(activity_id=activity_id).filter(StopwatchSession.status.in_(['running', 'confirming'])).first():
+    if has_active_stopwatch(activity_id):
         return jsonify(error='計測中のアクティビティは変更・削除できません。'), 409
     try:
         db.session.delete(activity)
@@ -164,7 +162,7 @@ def set_activity_tags(activity_id):
     if not activity:
         return jsonify({'error': 'Activity not found'}), 404
 
-    if StopwatchSession.query.filter_by(activity_id=activity_id).filter(StopwatchSession.status.in_(['running', 'confirming'])).first():
+    if has_active_stopwatch(activity_id):
         return jsonify(error='計測中のアクティビティは変更・削除できません。'), 409
 
     # 受け取ったタグIDリストを元にタグを再構築

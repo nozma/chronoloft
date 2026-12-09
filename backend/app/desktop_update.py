@@ -27,7 +27,7 @@ class DesktopUpdateGate:
     def install(self):
         @self.app.before_request
         def protect_stopwatch_changes():
-            if request.path.startswith(('/api/stopwatches', '/api/stopwatch-devices')) and request.method not in ('GET', 'HEAD', 'OPTIONS'):
+            if request.path.startswith(('/api/stopwatches', '/api/stopwatch-devices', '/api/external/v1/')) and request.method not in ('GET', 'HEAD', 'OPTIONS'):
                 # 判定からDBへの保存完了まで保持し、更新の準備との競合を防ぐ。
                 self.lock.acquire()
                 g.desktop_update_lock = True
