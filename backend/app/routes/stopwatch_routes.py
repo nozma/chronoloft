@@ -8,7 +8,7 @@ from threading import RLock
 from functools import wraps
 
 from flask import Blueprint, current_app, g, jsonify, request
-from sqlalchemy import inspect
+from sqlalchemy import func, inspect
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .. import db
 from ..models import Activity, ActivityUnitType, LocalSetting, Record, StopwatchDevice, StopwatchSession
@@ -19,6 +19,7 @@ stopwatch_bp = Blueprint('stopwatch', __name__)
 _lock = RLock()
 EXTERNAL_DEVICE_ID = '914888bc-9673-4ebe-a4b5-13a3bdeeb009'
 DESKTOP_DEVICE_SETTING = 'desktopStopwatchDeviceId'
+MAX_TIMESTAMP_MS = 253402300799999
 
 
 def bind_desktop_stopwatch_device(app, device_id):
@@ -60,9 +61,12 @@ def managed_start_values(session_id, activity_id, started_at, memo):
     setting = db.session.get(LocalSetting, 'discordEnabled') if desktop else None
     if not desktop:
         ensure_external_device()
-    return (dict(id=session_id, device_id=desktop.id if desktop else EXTERNAL_DEVICE_ID,
-                 activity_id=activity_id, started_at=started_at, memo=memo,
-                 discord_enabled=bool(setting and setting.value is True)), bool(desktop))
+    values = dict(id=session_id, device_id=desktop.id if desktop else EXTERNAL_DEVICE_ID,
+                  activity_id=activity_id, memo=memo,
+                  discord_enabled=bool(setting and setting.value is True))
+    if started_at is not None:
+        values['started_at'] = started_at
+    return values, bool(desktop)
 
 
 def ensure_external_device():
@@ -123,8 +127,18 @@ def valid_id(value):
 
 def milliseconds(value, *, allow_future=False):
     # 記録日時へ変換できるUTCの上限を使う。
-    latest = 253402300799999 if allow_future else time.time() * 1000
+    latest = MAX_TIMESTAMP_MS if allow_future else time.time() * 1000
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value <= latest
+
+
+def default_start_time():
+    # FILLと同じく、アクティビティを絞らず保存済み記録の最新の終了時刻を見る。
+    latest_end = db.session.query(func.max(Record.created_at)).scalar()
+    now = time.time() * 1000
+    if latest_end is None:
+        return now
+    end_ms = latest_end.replace(tzinfo=datetime.timezone.utc).timestamp() * 1000
+    return max(now, min(end_ms, MAX_TIMESTAMP_MS))
 
 
 def serialize(item):
@@ -266,7 +280,7 @@ def start_session(data, is_local, *, before_commit=None, sync_after=True):
         if StopwatchSession.query.filter_by(device_id=device.id, slot=data.get('slot', 'main')).filter(
                 StopwatchSession.status.in_(['running', 'confirming'])).first():
             return jsonify(error='この端末では既に計測中です。画面を更新してください。'), 409
-        started_at = data.get('started_at', time.time() * 1000)
+        started_at = data['started_at'] if 'started_at' in data else default_start_time()
         memo = data.get('memo', '')
         if not milliseconds(started_at, allow_future=True) or not isinstance(memo, str) or len(memo) > 10000:
             return jsonify(error='開始時刻またはメモが不正です。'), 400
