@@ -12,10 +12,63 @@ from sqlalchemy import inspect
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .. import db
 from ..models import Activity, ActivityUnitType, LocalSetting, Record, StopwatchDevice, StopwatchSession
+from ..transactions import sqlite_transaction
 from . import discord_routes
 
 stopwatch_bp = Blueprint('stopwatch', __name__)
 _lock = RLock()
+EXTERNAL_DEVICE_ID = '914888bc-9673-4ebe-a4b5-13a3bdeeb009'
+DESKTOP_DEVICE_SETTING = 'desktopStopwatchDeviceId'
+
+
+def bind_desktop_stopwatch_device(app, device_id):
+    if not valid_id(device_id):
+        return False
+    with _lock, app.app_context():
+        device = db.session.get(StopwatchDevice, device_id)
+        if not device or not device.is_local:
+            return False
+        setting = db.session.get(LocalSetting, DESKTOP_DEVICE_SETTING)
+        if not setting:
+            db.session.add(LocalSetting(key=DESKTOP_DEVICE_SETTING, value=device_id))
+        elif setting.value != device_id:
+            setting.value = device_id
+        else:
+            return True
+        db.session.commit()
+        return True
+
+
+def desktop_stopwatch_device():
+    setting = db.session.get(LocalSetting, DESKTOP_DEVICE_SETTING)
+    device = db.session.get(StopwatchDevice, setting.value) if setting else None
+    return device if device and device.is_local else None
+
+
+def managed_main_device_ids():
+    desktop = desktop_stopwatch_device()
+    return (desktop.id, EXTERNAL_DEVICE_ID) if desktop else (EXTERNAL_DEVICE_ID,)
+
+
+def managed_main_session(item):
+    return item.slot == 'main' and item.device_id in managed_main_device_ids()
+
+
+def managed_start_values(session_id, activity_id, started_at, memo):
+    # WebViewと同じ端末・メイン枠を使う。旧版や画面のない起動との互換経路も保持する。
+    desktop = desktop_stopwatch_device()
+    setting = db.session.get(LocalSetting, 'discordEnabled') if desktop else None
+    if not desktop:
+        ensure_external_device()
+    return (dict(id=session_id, device_id=desktop.id if desktop else EXTERNAL_DEVICE_ID,
+                 activity_id=activity_id, started_at=started_at, memo=memo,
+                 discord_enabled=bool(setting and setting.value is True)), bool(desktop))
+
+
+def ensure_external_device():
+    if db.session.get(StopwatchDevice, EXTERNAL_DEVICE_ID) is None:
+        db.session.add(StopwatchDevice(id=EXTERNAL_DEVICE_ID, name='External API', is_local=False))
+        db.session.flush()
 
 
 def install_stopwatches(app):
@@ -110,7 +163,11 @@ def _sync_discord(item):
     if not device.is_local:
         return None
     try:
-        if item.status != 'running' or not item.discord_enabled or item.started_at > time.time() * 1000:
+        desktop = desktop_stopwatch_device()
+        setting = db.session.get(LocalSetting, 'discordEnabled') if desktop and desktop.id == device.id else None
+        # 保存されたオフを優先し、画面から計測の更新が届くまでの間も公開しない。
+        if (item.status != 'running' or not item.discord_enabled or (setting and setting.value is False)
+                or item.started_at > time.time() * 1000):
             for group, session in list(discord_routes.DISCORD_SESSIONS.items()):
                 if session == item.id:
                     discord_routes.discord_presence_stop(dict(group=group, session_id=item.id))
@@ -182,12 +239,19 @@ def list_stopwatches():
 @database_errors
 def start_stopwatch():
     data = request.get_json(silent=True)
+    # 開始条件の確認中に、別の操作が対象アクティビティを変更・削除するのを防ぐ。
+    with _lock, sqlite_transaction(write=True):
+        return start_session(data, g.chronoloft_local)
+
+
+def start_session(data, is_local, *, before_commit=None, sync_after=True):
+    """画面と外部APIで共用する計測開始処理。"""
     data = data if isinstance(data, dict) else {}
     if not valid_id(data.get('id')) or not valid_id(data.get('device_id')) or data.get('slot', 'main') not in ('main', 'sub'):
         return jsonify(error='計測ID、端末ID、計測枠が不正です。'), 400
     with _lock:
         device = db.session.get(StopwatchDevice, data['device_id'])
-        if not device or device.is_local != g.chronoloft_local:
+        if not device or device.is_local != is_local:
             return jsonify(error='この端末を先に登録してください。'), 403
         existing = db.session.get(StopwatchSession, data['id'])
         if existing:
@@ -218,11 +282,13 @@ def start_stopwatch():
             item.status = 'confirming'
         db.session.add(item)
         try:
+            if before_commit:
+                before_commit()
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
             return jsonify(error='この端末では既に計測中です。画面を更新してください。'), 409
-        error = sync_discord(item)
+        error = sync_discord(item) if sync_after else None
         return jsonify(item=serialize(item), server_now=time.time() * 1000, discord_error=error), 201
 
 
@@ -230,6 +296,15 @@ def start_stopwatch():
 @database_errors
 def operate_stopwatch(session_id, action):
     data = request.get_json(silent=True)
+    if action == 'complete':
+        # 別画面の記録編集と、結合候補の取得から保存までを直列にする。
+        with _lock, sqlite_transaction(write=True):
+            return operate_session(session_id, action, data)
+    return operate_session(session_id, action, data)
+
+
+def operate_session(session_id, action, data, *, measured_end_ms=None, before_commit=None):
+    """画面と外部APIで共用する更新・記録確定処理。"""
     data = data if isinstance(data, dict) else {}
     with _lock:
         item = db.session.get(StopwatchSession, session_id)
@@ -267,7 +342,8 @@ def operate_stopwatch(session_id, action):
         elif action == 'cancel':
             item.status = 'cancelled'
         elif action == 'complete':
-            end = max(item.started_at, item.paused_at or time.time() * 1000)
+            end = max(item.started_at, measured_end_ms if measured_end_ms is not None
+                      else (item.paused_at or time.time() * 1000))
             value = data.get('value', (end - item.started_at) / 60000)
             activity_id = data.get('activity_id', item.activity_id)
             if type(activity_id) is not int:
@@ -342,6 +418,8 @@ def operate_stopwatch(session_id, action):
             db.session.rollback()
             return jsonify(error='計測が別の画面で変更されました。'), 409
         db.session.expire(item)
+        if before_commit:
+            before_commit()
         db.session.commit()
         error = sync_discord(item)
         return jsonify(item=serialize(item), server_now=time.time() * 1000, discord_error=error)

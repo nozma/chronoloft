@@ -4,7 +4,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from .. import db
 from ..models import LocalSetting, StopwatchDevice
-from .stopwatch_routes import database_errors, _lock
+from .stopwatch_routes import DESKTOP_DEVICE_SETTING, database_errors, _lock
 
 
 CHOICES = {
@@ -45,7 +45,8 @@ def install_local_settings(app):
                 if name:
                     StopwatchDevice.query.filter_by(is_local=True).update({'name': name.value})
                 db.session.commit()
-            return jsonify(settings={item.key: item.value for item in LocalSetting.query.all()})
+            settings = LocalSetting.query.filter(LocalSetting.key != DESKTOP_DEVICE_SETTING)
+            return jsonify(settings={item.key: item.value for item in settings})
 
 
 def valid(key, value):

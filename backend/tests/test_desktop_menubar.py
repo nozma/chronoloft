@@ -9,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from backend.app import create_app, db
 from backend.app.models import Activity, ActivityGroup, ActivityUnitType, LocalSetting
 from backend.app.routes import stopwatch_routes
-from backend.desktop_menubar import badge_colors, elapsed_title, prepare_desktop_termination, read_desktop_state
+from backend.desktop_menubar import badge_colors, desktop_panel_url, elapsed_title, prepare_desktop_termination, read_desktop_state
+from main import desktop_start_url
 
 
 class MenuBarTests(unittest.TestCase):
@@ -63,6 +64,44 @@ class MenuBarTests(unittest.TestCase):
         self.assertEqual(read_desktop_state(self.app, self.device_id)['session']['color'], '#123456')
         self.client.post(f"/api/stopwatches/{item['id']}/complete", json={'revision': item['revision']})
         self.assertIsNone(read_desktop_state(self.app, self.device_id)['session'])
+
+    def test_external_main_badge_advances_and_manual_main_has_priority(self):
+        token = 'x' * 32
+        self.app.config['EXTERNAL_API_TOKEN'] = token
+        headers = {'Authorization': 'Bearer ' + token, 'Idempotency-Key': 'dot-timer'}
+        dot = self.client.post('/api/external/v1/sessions', json={'activity_id': self.activity_id},
+                               headers=headers).json['item']
+        self.mock_sync.reset_mock()
+        shown = read_desktop_state(self.app, None)['session']
+        self.assertEqual(shown['id'], dot['id'])
+        self.assertEqual(shown['icon'], 'MenuBookIcon')
+        self.assertEqual(elapsed_title(shown, dot['started_at'] + 120000), '00:02')
+        self.assertIsNone(read_desktop_state(self.app, self.device_id, include_external=False)['session'])
+        self.mock_sync.assert_not_called()
+        manual = self.start()
+        self.assertEqual(read_desktop_state(self.app, self.device_id)['session']['id'], manual['id'])
+        self.client.post(f"/api/stopwatches/{manual['id']}/cancel", json={'revision': manual['revision']})
+        self.assertEqual(read_desktop_state(self.app, self.device_id)['session']['id'], dot['id'])
+        response = self.client.post(f"/api/external/v1/sessions/{dot['id']}/finish",
+                                    json={'revision': dot['revision']}, headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertIsNone(read_desktop_state(self.app, self.device_id)['session'])
+
+    def test_bound_dot_timer_stays_on_the_desktop_across_a_port_change(self):
+        self.assertEqual(desktop_start_url('http://127.0.0.1:6100', self.app), 'http://127.0.0.1:6100')
+        self.assertTrue(stopwatch_routes.bind_desktop_stopwatch_device(self.app, self.device_id))
+        url = desktop_start_url('http://127.0.0.1:6200', self.app)
+        self.assertEqual(url, f'http://127.0.0.1:6200/#chronoloft-device-id={self.device_id}')
+        self.assertEqual(desktop_panel_url(url), 'http://127.0.0.1:6200/?menubar=1')
+        self.assertNotIn(stopwatch_routes.DESKTOP_DEVICE_SETTING,
+                         self.client.get('/api/settings/local').json['settings'])
+        self.app.config['EXTERNAL_API_TOKEN'] = 'x' * 32
+        headers = {'Authorization': 'Bearer ' + 'x' * 32, 'Idempotency-Key': 'desktop-dot-timer'}
+        item = self.client.post('/api/external/v1/sessions', json={'activity_id': self.activity_id},
+                                headers=headers).json['item']
+        self.assertEqual(item['device_id'], self.device_id)
+        self.assertEqual(read_desktop_state(self.app, None)['session']['id'], item['id'])
+        self.assertFalse(prepare_desktop_termination(self.app, self.device_id))
 
     def test_badge_contrast_and_unset_color(self):
         self.assertEqual(badge_colors('#ffffff'), ((1, 1, 1), 0))

@@ -11,20 +11,23 @@ from urllib.parse import urlsplit
 logger = logging.getLogger(__name__)
 
 
-def read_desktop_state(app, device_id):
+def read_desktop_state(app, device_id, *, include_external=True):
     """表示用の取得では、Discord再同期などの副作用を起こさない。"""
     from backend.app import db
     from backend.app.models import Activity, LocalSetting, StopwatchDevice, StopwatchSession
-    from backend.app.routes.stopwatch_routes import _lock
+    from backend.app.routes.stopwatch_routes import EXTERNAL_DEVICE_ID, _lock, desktop_stopwatch_device
 
     with _lock, app.app_context():
         setting = db.session.get(LocalSetting, 'showDockIcon')
         result = {'show_dock': setting.value is True if setting else False, 'session': None}
-        device = db.session.get(StopwatchDevice, device_id) if device_id else None
-        if not device or not device.is_local:
-            return result
-        session = StopwatchSession.query.filter_by(device_id=device_id, slot='main').filter(
-            StopwatchSession.status.in_(['running', 'confirming'])).first()
+        device = (db.session.get(StopwatchDevice, device_id) if device_id
+                  else desktop_stopwatch_device() if include_external else None)
+        main_sessions = StopwatchSession.query.filter_by(slot='main').filter(
+            StopwatchSession.status.in_(['running', 'confirming']))
+        session = main_sessions.filter_by(device_id=device.id).first() if device and device.is_local else None
+        if session is None and include_external:
+            # Dot専用端末だけを表示候補にする。他の端末や手動計測の優先順位は変えない。
+            session = main_sessions.filter_by(device_id=EXTERNAL_DEVICE_ID).first()
         if session:
             activity = db.session.get(Activity, session.activity_id)
             result['session'] = {
@@ -46,6 +49,12 @@ def elapsed_title(session, now=None):
     minutes = math.ceil(-elapsed / 60000) if elapsed < 0 else math.floor(elapsed / 60000)
     sign = '-' if elapsed < 0 else ''
     return f'{sign}{minutes // 60:02}:{minutes % 60:02}'
+
+
+def desktop_panel_url(main_url):
+    # 端末ID引き継ぎ用のフラグメントと独立してパネルを開く。
+    url = urlsplit(main_url)
+    return url._replace(path=url.path or '/', query='menubar=1', fragment='').geturl()
 
 
 def badge_colors(value):
@@ -117,7 +126,7 @@ def prepare_desktop_termination(app, device_id):
                     StopwatchSession.status.in_(['running', 'confirming'])).first()
                 if unknown:
                     return False
-        if read_desktop_state(app, device_id)['session']:
+        if read_desktop_state(app, device_id, include_external=False)['session']:
             return False
         app.extensions['desktop_update_gate'].pending = True
         return True
@@ -320,7 +329,7 @@ def install_menubar(window, app_provider):
                 view = NSViewController.alloc().init()
                 view.setView_(self.panel)
                 self.popover.setContentViewController_(view)
-                self.panel.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(window.real_url.rstrip('/') + '/?menubar=1')))
+                self.panel.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(desktop_panel_url(window.real_url))))
             # パネルだけにフォーカスを与え、メインウィンドウを前面に出さない。
             self.popover.showRelativeToRect_ofView_preferredEdge_(self.status.button().bounds(), self.status.button(), 1)
             self.panel.window().makeKeyWindow()

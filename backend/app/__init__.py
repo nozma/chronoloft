@@ -76,6 +76,7 @@ def create_app(test_config=None):
         SECRET_KEY=secrets.token_hex(16),
         SQLALCHEMY_DATABASE_URI=database_uri,
         DISCORD_RPC_ENABLED=bool(getattr(sys, 'frozen', False)) or os.environ.get('CHRONOLOFT_DEV_DISCORD') == '1',
+        EXTERNAL_API_TOKEN=os.environ.get('CHRONOLOFT_EXTERNAL_API_TOKEN', ''),
         SQLALCHEMY_TRACK_MODIFICATIONS=False
     )
 
@@ -100,6 +101,8 @@ def create_app(test_config=None):
     register_routes(app)
     from .routes.stopwatch_routes import install_stopwatches
     install_stopwatches(app)
+    from .routes.external_routes import install_external_api
+    install_external_api(app)
     from .routes.settings_routes import install_local_settings
     install_local_settings(app)
 
