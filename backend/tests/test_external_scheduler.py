@@ -42,6 +42,16 @@ class SchedulerTests(DatabaseTestCase):
         return self.client.post('/api/external/v1/sessions', headers=self.headers,
                                 json=dict(activity_id=self.activity_id, **fields)).json['item']
 
+    def test_scheduled_start_keeps_due_time_when_a_later_record_exists(self):
+        later = dt.datetime.fromtimestamp(self.base / 1000 + 25 * 60, dt.timezone.utc).replace(tzinfo=None)
+        db.session.add(Record(activity_id=self.activity_id, value=5, created_at=later))
+        db.session.commit()
+        response = schedule(self.app, 'start', 'start', self.base, activity_id=self.activity_id)
+        self.assertEqual(response.status_code, 201, response.json)
+        run_scheduler_cycle(self.app, now=self.base + 1000)
+        item = db.session.get(StopwatchSession, response.json['item']['session_id'])
+        self.assertEqual(item.started_at, self.base)
+
     def test_catch_up_orders_start_and_exact_finish_and_keeps_retries_idempotent(self):
         created = schedule(self.app, 'start', 'start', self.base, activity_id=self.activity_id)
         self.assertEqual(created.status_code, 201, created.json)

@@ -25,6 +25,23 @@ class ExternalApiTests(DatabaseTestCase):
     def start(self, **data):
         return self.post('/sessions', dict(activity_id=self.activity_id, **data))
 
+    def test_implicit_start_uses_future_record_end_and_retry_keeps_first_start(self):
+        now = dt.datetime(2026, 12, 9, 13, 5, tzinfo=dt.timezone.utc)
+        end = now + dt.timedelta(minutes=25, seconds=45)
+        record = Record(activity_id=self.activity_id, value=5, created_at=end.replace(tzinfo=None))
+        db.session.add(record)
+        db.session.commit()
+        with patch('app.routes.stopwatch_routes.time.time', return_value=now.timestamp()):
+            response = self.start()
+            self.assertEqual(response.status_code, 201, response.json)
+            item = response.json['item']
+            self.assertEqual(item['started_at'], end.timestamp() * 1000)
+            record.created_at += dt.timedelta(minutes=10)
+            db.session.commit()
+            retried = self.start()
+            self.assertEqual(retried.status_code, 200)
+            self.assertEqual(retried.json['item']['started_at'], item['started_at'])
+
     def test_disabled_and_authentication(self):
         url = '/api/external/v1/activities'
         self.assertEqual(self.client.get(url).status_code, 401)

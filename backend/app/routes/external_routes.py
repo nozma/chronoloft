@@ -360,8 +360,7 @@ def start():
         if StopwatchSession.query.filter(StopwatchSession.device_id.in_(managed_main_device_ids()),
                 StopwatchSession.slot == 'main', StopwatchSession.status.in_(['running', 'confirming'])).first():
             return jsonify(error='desktop_stopwatch_already_running'), 409
-        values, is_local = managed_start_values(session_id, item.id,
-                                                started if started is not None else time.time() * 1000, text)
+        values, is_local = managed_start_values(session_id, item.id, started, text)
         # 入力ハッシュも共通処理のコミットで同時に保存する。
         db.session.add(ExternalSessionRequest(key=request_key, fingerprint=digest))
         return start_session(values, is_local=is_local)

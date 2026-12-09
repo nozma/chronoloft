@@ -53,6 +53,46 @@ class StopwatchTests(DatabaseTestCase):
             f"/api/stopwatches/{item['id']}/{action}", json=dict(revision=item['revision'], **kwargs),
             **(self.options if remote else {}))
 
+    def test_start_uses_latest_future_record_across_activities(self):
+        now = datetime.datetime.fromisoformat('2026-12-09T22:05:00+09:00')
+        earlier_end = datetime.datetime.fromisoformat('2026-12-09T22:15:00+09:00')
+        latest_end = datetime.datetime.fromisoformat('2026-12-09T22:30:00+09:00')
+        activity = db.session.get(Activity, self.activity_id)
+        other = Activity(name='別の記録', group=activity.group, unit=ActivityUnitType.COUNT)
+        db.session.add(other)
+        db.session.commit()
+        for activity_id, end in ((other.id, latest_end), (self.activity_id, earlier_end)):
+            payload = dict(activity_id=activity_id, value=5, created_at=end.astimezone(datetime.timezone.utc).isoformat())
+            self.assertEqual(self.client.post('/api/records', json=payload).status_code, 201)
+
+        with patch.object(stopwatch_routes.time, 'time', return_value=now.timestamp()):
+            response = self.start()
+            self.assertEqual(response.status_code, 201, response.json)
+            item = response.json['item']
+            self.assertEqual(item['started_at'], latest_end.timestamp() * 1000)
+            self.assertEqual(item['status'], 'running')
+            active, = self.client.get('/api/stopwatches').json['items']
+            self.assertEqual(active['started_at'], item['started_at'])
+
+    def test_only_future_records_adjust_an_implicit_start(self):
+        now = datetime.datetime(2026, 12, 9, 13, 5, 45, tzinfo=datetime.timezone.utc)
+        record = Record(activity_id=self.activity_id, value=5, created_at=now.replace(tzinfo=None))
+        db.session.add(record)
+        db.session.commit()
+        now_ms = now.timestamp() * 1000
+        with patch.object(stopwatch_routes.time, 'time', return_value=now.timestamp()):
+            item = self.start().json['item']
+            self.assertEqual(item['started_at'], now_ms)
+            self.assertEqual(self.operate(item, 'cancel').status_code, 200)
+            record.created_at += datetime.timedelta(minutes=25)
+            db.session.commit()
+            # 画面による明示指定や旧データの取り込みでは指定時刻を優先する。
+            for started_at in (now_ms - 60000, now_ms + 60000):
+                with self.subTest(started_at=started_at):
+                    item = self.start(started_at=started_at).json['item']
+                    self.assertEqual(item['started_at'], started_at)
+                    self.assertEqual(self.operate(item, 'cancel').status_code, 200)
+
     def test_completed_records_use_minute_boundaries(self):
         minute = 1700000040
         with patch('app.routes.stopwatch_routes.time.time', return_value=minute + 10):
@@ -364,10 +404,13 @@ class StopwatchTests(DatabaseTestCase):
                 other_end = boundary + datetime.timedelta(seconds=30)
                 prior = Record(activity_id=self.activity_id, memo='読書', value=10, created_at=prior_end)
                 other = Record(activity_id=self.activity_id, memo='別の詳細', value=1, created_at=other_end)
-                db.session.add_all([prior, other])
+                db.session.add(prior)
                 db.session.commit()
                 with patch('app.routes.stopwatch_routes.time.time', return_value=timestamp - 360):
                     item = self.start(memo='読書').json['item']
+                # 開始後にほかの画面から追加された記録が、結合を妨げることを確認する。
+                db.session.add(other)
+                db.session.commit()
                 with patch('app.routes.stopwatch_routes.time.time', return_value=timestamp + 58):
                     payload = {}
                     if confirm:
