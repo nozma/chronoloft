@@ -127,6 +127,9 @@ class RecordTests(DatabaseTestCase):
         self.assertEqual(item['created_at'], '2026-10-13T09:30:00')
 
     def test_create_defaults_and_zero_value(self):
+        self.assertEqual(self.client.post('/api/records', json={'activity_id': self.activity_id, 'value': 0}).status_code, 400)
+        db.session.get(Activity, self.activity_id).unit = ActivityUnitType.COUNT
+        db.session.commit()
         before = datetime.datetime.utcnow()
         response = self.client.post('/api/records', json={'activity_id': self.activity_id, 'value': 0})
         self.assertEqual(response.status_code, 201)

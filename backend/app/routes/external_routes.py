@@ -381,11 +381,6 @@ def finish(session_id):
         if not managed_main_session(item):
             return jsonify(error='external_session_required'), 403
         end_ms = ended.timestamp() * 1000 if ended is not None else None
-        if ended is not None:
-            if end_ms < item.started_at:
-                raise InvalidInput('end_before_start')
-        elif item.started_at > time.time() * 1000:
-            raise InvalidInput('end_before_start')
         # 指定された停止時刻以後の記録を、同じ分にあっても結合判定に含めない。
         return operate_session(session_id, 'complete', dict(revision=data['revision']), measured_end_ms=end_ms)
 
@@ -430,6 +425,8 @@ def create_record():
         text = memo(data)
         created = timestamp(data['created_at']) if 'created_at' in data else None
         if item.unit == ActivityUnitType.MINUTES:
+            if value == 0:
+                raise InvalidInput('invalid_value')
             record_start(created or dt.datetime.now(dt.timezone.utc), value)
         record = Record(activity_id=item.id, value=value, memo=text)
         if created is not None:
@@ -548,6 +545,8 @@ def record_edits(record, data):
         fields['value'] = (end - start).total_seconds() / 60
     if unit == ActivityUnitType.MINUTES and ('value' in fields or 'created_at' in fields):
         duration = record_value(fields.get('value', record.value))
+        if 'value' in fields and duration == 0:
+            raise InvalidInput('invalid_value')
         record_start(end, duration)
     return fields
 

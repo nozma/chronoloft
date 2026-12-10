@@ -392,32 +392,35 @@ def operate_session(session_id, action, data, *, measured_end_ms=None, before_co
                     merge_check_end = max(merge_check_end, measured_end)
             except (OverflowError, ValueError):
                 return jsonify(error='計測時間が不正です。'), 400
-            # 既存と同じく、同一項目・同一メモで5分以内に続く記録はまとめる。
-            candidates = Record.query.filter(Record.activity_id == activity_id,
-                                             Record.created_at <= new_start,
-                                             Record.created_at >= new_start - datetime.timedelta(minutes=5)).order_by(Record.created_at.desc()).all()
-            record = next((candidate for candidate in candidates
-                           if re.sub(r'[\r\n\u2028\u2029]+', ' ', candidate.memo or '') == memo
-                           and candidate.value is not None and math.isfinite(candidate.value) and candidate.value >= 0), None)
-            setting = db.session.get(LocalSetting, 'mergeConsecutiveRecords')
-            merge_enabled = data.get('merge_consecutive_records', setting.value if setting else True)
-            if type(merge_enabled) is not bool:
-                return jsonify(error='結合設定が不正です。'), 400
-            # 別の記録を挟んだ場合は、同じ内容に戻っても結合しない。
-            if record and Record.query.filter(Record.id != record.id,
-                                              Record.created_at >= record.created_at,
-                                              Record.created_at <= merge_check_end).first():
-                record = None
-            if record and merge_enabled:
-                merged_start = min(new_start, (record.created_at - datetime.timedelta(minutes=record.value)).replace(second=0, microsecond=0))
-                record.value = (created_at - merged_start).total_seconds() / 60
-                record.created_at = created_at
-                record.memo = memo
-            else:
-                record = Record(activity_id=activity_id, value=value, memo=memo, created_at=created_at)
-                db.session.add(record)
-            db.session.flush()
-            item.record_id = record.id
+            if value <= 0 and 'value' in data:
+                return jsonify(error='記録時間は0分より長くしてください。'), 400
+            if value > 0:
+                # 既存と同じく、同一項目・同一メモで5分以内に続く記録はまとめる。
+                candidates = Record.query.filter(Record.activity_id == activity_id,
+                                                 Record.created_at <= new_start,
+                                                 Record.created_at >= new_start - datetime.timedelta(minutes=5)).order_by(Record.created_at.desc()).all()
+                record = next((candidate for candidate in candidates
+                               if re.sub(r'[\r\n\u2028\u2029]+', ' ', candidate.memo or '') == memo
+                               and candidate.value is not None and math.isfinite(candidate.value) and candidate.value >= 0), None)
+                setting = db.session.get(LocalSetting, 'mergeConsecutiveRecords')
+                merge_enabled = data.get('merge_consecutive_records', setting.value if setting else True)
+                if type(merge_enabled) is not bool:
+                    return jsonify(error='結合設定が不正です。'), 400
+                # 別の記録を挟んだ場合は、同じ内容に戻っても結合しない。
+                if record and Record.query.filter(Record.id != record.id,
+                                                  Record.created_at >= record.created_at,
+                                                  Record.created_at <= merge_check_end).first():
+                    record = None
+                if record and merge_enabled:
+                    merged_start = min(new_start, (record.created_at - datetime.timedelta(minutes=record.value)).replace(second=0, microsecond=0))
+                    record.value = (created_at - merged_start).total_seconds() / 60
+                    record.created_at = created_at
+                    record.memo = memo
+                else:
+                    record = Record(activity_id=activity_id, value=value, memo=memo, created_at=created_at)
+                    db.session.add(record)
+                db.session.flush()
+                item.record_id = record.id
             item.status = 'completed'
         else:
             return jsonify(error='現在の計測状態では実行できない操作です。'), 400

@@ -102,12 +102,9 @@ class StopwatchTests(DatabaseTestCase):
             second = self.start().json['item']
         with patch('app.routes.stopwatch_routes.time.time', return_value=minute + 125):
             self.assertEqual(self.operate(second, 'complete', merge_consecutive_records=False).status_code, 200)
-        before, after = Record.query.order_by(Record.created_at).all()
-        self.assertEqual(before.value, 0)
+        after = Record.query.one()
         self.assertEqual(after.value, 2)
-        self.assertEqual(before.created_at.second, 0)
-        self.assertEqual(before.created_at.microsecond, 0)
-        self.assertEqual(after.created_at - datetime.timedelta(minutes=after.value), before.created_at)
+        self.assertEqual(after.created_at, datetime.datetime.fromtimestamp(minute + 120, datetime.timezone.utc).replace(tzinfo=None))
 
     def test_completion_keeps_start_set_to_previous_end(self):
         boundary = datetime.datetime(2026, 11, 15, 22)
@@ -116,14 +113,15 @@ class StopwatchTests(DatabaseTestCase):
         db.session.add(previous)
         db.session.commit()
         with patch('app.routes.stopwatch_routes.time.time', return_value=1794780024.0632476):
-            item = self.start(memo='次の記録').json['item']
+            item = self.start().json['item']
             edited = self.operate(item, 'edit', started_at=started_at).json['item']
-            result = self.operate(edited, 'complete', merge_consecutive_records=False)
+            result = self.operate(edited, 'complete', merge_consecutive_records=True)
         self.assertEqual(result.status_code, 200)
-        saved = db.session.get(Record, result.json['item']['record_id'])
-        self.assertEqual((saved.created_at, saved.value), (previous.created_at, 0))
+        self.assertIsNone(result.json['item']['record_id'])
+        self.assertEqual(Record.query.count(), 1)
+        self.assertEqual((previous.created_at, previous.value), (boundary, 10))
 
-    def test_future_start_can_be_confirmed_resumed_and_saved_before_start(self):
+    def test_future_start_can_be_confirmed_resumed_and_closed_without_saving(self):
         now = 1700000040
         started_at = (now + 120) * 1000
         with patch('app.routes.stopwatch_routes.time.time', return_value=now):
@@ -139,12 +137,12 @@ class StopwatchTests(DatabaseTestCase):
             result = self.operate(resumed, 'complete', merge_consecutive_records=False)
 
         self.assertEqual(result.status_code, 200)
-        saved = db.session.get(Record, result.json['item']['record_id'])
-        expected_end = datetime.datetime.fromtimestamp(started_at / 1000, datetime.timezone.utc).replace(tzinfo=None)
-        self.assertEqual((saved.created_at, saved.value), (expected_end, 0))
+        self.assertEqual(result.json['item']['status'], 'completed')
+        self.assertIsNone(result.json['item']['record_id'])
+        self.assertEqual(Record.query.count(), 0)
 
     def test_independent_devices_and_remote_control(self):
-        local = self.start().json['item']
+        local = self.start(started_at=1700000000000).json['item']
         remote = self.start(True).json['item']
         self.assertTrue(local['discord_enabled'])
         self.assertFalse(remote['discord_enabled'])
@@ -158,7 +156,7 @@ class StopwatchTests(DatabaseTestCase):
         browser = self.app.test_client()
         device = browser.put('/api/stopwatch-devices/' + self.local_id, json=dict(name='作業PC')).json
         self.assertEqual(device['id'], self.local_id)
-        item = self.start(discord_enabled=False).json['item']
+        item = self.start(started_at=1700000000000, discord_enabled=False).json['item']
         self.assertEqual(browser.get('/api/stopwatches').json['items'][0]['id'], item['id'])
         duplicate = browser.post('/api/stopwatches', json=dict(
             id=str(uuid.uuid4()), device_id=device['id'], activity_id=self.activity_id))
@@ -172,7 +170,7 @@ class StopwatchTests(DatabaseTestCase):
         self.assertEqual(Record.query.count(), 1)
 
     def test_complete_retry_is_idempotent_and_cannot_resurrect(self):
-        item = self.start().json['item']
+        item = self.start(started_at=1700000000000).json['item']
         first = self.operate(item, 'complete').json['item']
         second = self.operate(item, 'complete', True).json['item']
         self.assertEqual(first['record_id'], second['record_id'])
@@ -232,7 +230,7 @@ class StopwatchTests(DatabaseTestCase):
 
     def test_invalid_inputs_leave_timer_unchanged(self):
         item = self.start().json['item']
-        for action, data in [('edit', dict(started_at=float('inf'))), ('complete', dict(value=-1)),
+        for action, data in [('edit', dict(started_at=float('inf'))), ('complete', dict(value=-1)), ('complete', dict(value=0)),
                              ('complete', dict(created_at='bad')), ('edit', dict(memo=123))]:
             with self.subTest(action=action, data=data):
                 self.assertEqual(self.operate(item, action, **data).status_code, 400)
@@ -296,7 +294,7 @@ class StopwatchTests(DatabaseTestCase):
     def test_memo_is_saved_but_never_published_on_start_poll_edit_or_resume(self):
         self.discord.stop()
         with patch('app.discord_presence_manager.Presence') as presence:
-            item = self.start(memo='公開しない詳細').json['item']
+            item = self.start(started_at=1700000000000, memo='公開しない詳細').json['item']
 
             def assert_private():
                 self.assertTrue(presence.return_value.update.called)
@@ -427,7 +425,7 @@ class StopwatchTests(DatabaseTestCase):
     def test_parallel_finishes_save_once(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
-        item = self.start().json['item']
+        item = self.start(started_at=1700000000000).json['item']
         barrier = Barrier(2)
 
         def finish():
@@ -465,7 +463,7 @@ class StopwatchTests(DatabaseTestCase):
 
     def test_save_failure_rolls_back_record_and_session_together(self):
         from sqlalchemy.exc import SQLAlchemyError
-        item = self.start().json['item']
+        item = self.start(started_at=1700000000000).json['item']
         with patch.object(db.session, 'commit', side_effect=SQLAlchemyError('保存失敗')):
             with self.assertLogs(self.app.logger, level='ERROR'):
                 self.assertEqual(self.operate(item, 'complete').status_code, 500)

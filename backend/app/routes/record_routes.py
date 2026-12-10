@@ -1,10 +1,11 @@
+import math
 import uuid
 
 from flask import Blueprint, request, jsonify, current_app
 from sqlalchemy import event
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import SQLAlchemyError
-from ..models import Activity, ExternalRecordRequest, ExternalRecordRevision, Record, StopwatchSession
+from ..models import Activity, ActivityUnitType, ExternalRecordRequest, ExternalRecordRevision, Record, StopwatchSession
 from .. import db
 from ..transactions import sqlite_transaction
 
@@ -17,9 +18,20 @@ def apply_record_fields(record, data):
             setattr(record, field, data[field])
 
 
-def activity_exists(activity_id):
-    return (type(activity_id) is int and 0 < activity_id <= 9223372036854775807
-            and db.session.get(Activity, activity_id) is not None)
+def valid_duration(activity, value):
+    if activity.unit != ActivityUnitType.MINUTES:
+        return True
+    try:
+        duration = float(value)
+        return math.isfinite(duration) and duration > 0
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
+def find_activity(activity_id):
+    if type(activity_id) is int and 0 < activity_id <= 9223372036854775807:
+        return db.session.get(Activity, activity_id)
+    return None
 
 
 @event.listens_for(Record, 'after_insert')
@@ -83,8 +95,11 @@ def create_record():
 
     try:
         with sqlite_transaction(write=True):
-            if not activity_exists(data['activity_id']):
+            activity = find_activity(data['activity_id'])
+            if activity is None:
                 return jsonify({'error': 'Activity not found'}), 404
+            if not valid_duration(activity, data['value']):
+                return jsonify(error='記録時間は0分より長くしてください。'), 400
             record_kwargs = {
                 'activity_id': data['activity_id'],
                 'value': data['value'],
@@ -114,8 +129,12 @@ def update_record(record_id):
             record = db.session.get(Record, record_id)
             if record is None:
                 return jsonify({'error': 'Record not found'}), 404
-            if 'activity_id' in data and not activity_exists(data['activity_id']):
+            target = find_activity(data['activity_id']) if 'activity_id' in data else record.activity
+            if 'activity_id' in data and target is None:
                 return jsonify({'error': 'Activity not found'}), 404
+            if 'value' in data or data.get('activity_id', record.activity_id) != record.activity_id:
+                if target and not valid_duration(target, data.get('value', record.value)):
+                    return jsonify(error='記録時間は0分より長くしてください。'), 400
             if 'created_at' in data:
                 import datetime
                 # ここでは ISO 8601 形式で送信されることを前提とする
