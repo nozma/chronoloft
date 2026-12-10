@@ -375,7 +375,8 @@ def run_native_app(result_path, quit_action=None):
         on_main_thread(post_click)
         wait_for(lambda: on_main_thread(lambda: controller.panel is not None and controller.popover.isShown()))
         panel = controller.panel
-        wait_for(lambda: evaluate(panel, "document.body.innerText.includes('最近のアクティビティ')"))
+        # 見出しの描画後も端末の初期同期が続くため、操作可能になるまで待つ。
+        wait_for(lambda: evaluate(panel, "Array.from(document.querySelectorAll('button')).some(b => b.textContent === 'メニューバーテスト' && !b.disabled)"))
         assert evaluate(panel, 'window.__chronoloftDesktopDeviceId') == controller.device_id
         assert not on_main_thread(window.native.isVisible), 'パネル表示でメイン画面が再表示されました'
         evaluate(panel, "document.querySelector('button[aria-label=\"アプリを開く\"]').click()")
