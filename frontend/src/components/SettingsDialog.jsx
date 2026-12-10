@@ -2,6 +2,7 @@ import InfoTooltip from './InfoTooltip';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import { useSharedStopwatches } from '../services/stopwatches';
 import { LanSettings } from './LanAccess';
+import DotSettings from './DotSettings';
 import { useI18n } from '../i18n/I18nContext';
 import { useState, useEffect, useRef } from 'react';
 import {
@@ -39,6 +40,7 @@ function SettingsDialog({ open, onClose }) {
     const shared = useSharedStopwatches();
     const canEditDiscord = shared.device?.is_local === true;
     const lanSettings = useRef(null);
+    const dotSettings = useRef(null);
     const applyingRef = useRef(false);
     const [applying, setApplying] = useState(false);
     const [lanReady, setLanReady] = useState(false);
@@ -109,6 +111,7 @@ function SettingsDialog({ open, onClose }) {
 
     // リセット用ハンドラ
     const handleReset = () => {
+        dotSettings.current?.reset();
         // 既定値を適用
         resetRequested.current = true;
         setTmpLanguage(DEFAULT_SETTINGS.language);
@@ -284,6 +287,7 @@ function SettingsDialog({ open, onClose }) {
                         </Stack>
                     </SettingsSection>
                     <SettingsSection title={t("External integrations")}>
+                        {open && canEditDiscord && <DotSettings ref={dotSettings} disabled={applying} />}
                         <Stack direction="row" alignItems="center">
                             <FormControlLabel
                                 control={
@@ -355,6 +359,7 @@ function SettingsDialog({ open, onClose }) {
                                     ([key, value]) => (key !== 'discordEnabled' || canEditDiscord)
                                         && (resetRequested.current || value !== originalSettings.current[key])));
                                 await saveSettings(changes);
+                                await dotSettings.current?.save();
                                 setDisplayPreview(null);
                                 onClose();
                             } catch (error) {

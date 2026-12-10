@@ -134,6 +134,9 @@ def detect_long_sessions(now):
 
 def run_scheduler_cycle(app, *, now=None):
     with app.app_context(), _lock:
+        from .dot_integration import external_token
+        if app.extensions.get('dot_directory') is not None and len(external_token(app)) < 32:
+            return
         gate = app.extensions.get('desktop_update_gate')
         if gate and gate.pending:
             return
@@ -143,7 +146,8 @@ def run_scheduler_cycle(app, *, now=None):
 
 
 def start_external_scheduler(app):
-    token = app.config['EXTERNAL_API_TOKEN']
+    from .dot_integration import external_token
+    token = external_token(app)
     if not isinstance(token, str) or len(token) < 32 or app.extensions.get('external_scheduler'):
         return
 

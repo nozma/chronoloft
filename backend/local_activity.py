@@ -107,6 +107,10 @@ def activity_edit_options(parser, *, required=False):
 
 
 def mac_profile_client():
+    from dot_connection import local_app_connection
+    connection = local_app_connection()
+    if connection is not None:
+        return ApiClient(*connection)
     # 既存ランチャーが確認した起動先と認証情報を、そのままプロセス内で使う。
     root = Path.home() / 'Library/Application Support/Chronoloft Dot'
     path = root / 'chronoloft-dot.py'
