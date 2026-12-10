@@ -64,8 +64,9 @@ class DotIntegrationTests(DatabaseTestCase):
     def test_unsafe_or_corrupted_credentials_fail_closed(self):
         self.set_enabled(True)
         token = permission(self.directory)['token']
+        self.app.config['EXTERNAL_API_TOKEN'] = token
         file = self.directory / 'permission.json'
-        for contents in ('{', json.dumps({'enabled': True, 'token': 123}),
+        for contents in ('null', '{', json.dumps({'enabled': True, 'token': 123}),
                          json.dumps({'enabled': True, 'token': 'short'})):
             file.write_text(contents)
             self.assertEqual(self.client.get('/api/external/v1/activities',

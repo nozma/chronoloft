@@ -22,16 +22,16 @@ def private_directory(directory, *, create=False):
         raise ValueError('Dot接続設定の所有者とアクセス権を確認してください。')
 
 
-def read_private(directory, name):
+def read_private(directory, name, *, missing=None):
     try:
         directory.lstat()
     except FileNotFoundError:
-        return None
+        return missing
     private_directory(directory)
     try:
         descriptor = os.open(directory / name, os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:
-        return None
+        return missing
     with os.fdopen(descriptor, encoding='utf-8') as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -56,8 +56,10 @@ def write_private(directory, name, data):
 
 
 def permission(directory):
-    data = read_private(directory, 'permission.json')
-    if data is None:
+    # JSONのnullを未保存と取り違え、環境変数の認証へ戻らないようにする。
+    missing = object()
+    data = read_private(directory, 'permission.json', missing=missing)
+    if data is missing:
         return None
     if (not isinstance(data, dict) or type(data.get('enabled')) is not bool
             or not isinstance(data.get('token'), str)):
