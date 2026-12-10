@@ -182,7 +182,15 @@ def run_native_app(result_path, quit_action=None):
     app = backend_app.create_app({
         'TESTING': True, 'SQLALCHEMY_DATABASE_URI': 'sqlite:///:memory:',
     })
+    with app.app_context():
+        backend_app.db.create_all()
     app.add_url_rule('/health', view_func=lambda: 'ok')
+
+    # GUI試験のHTTP通信はこのMacのループバックだけで完結する。
+    run_server = app.run
+
+    def run_test_server(**kwargs):
+        run_server(**{**kwargs, 'host': '127.0.0.1'})
     if quit_action:
         import datetime
         from backend.app.routes.stopwatch_routes import _lock
@@ -201,7 +209,6 @@ def run_native_app(result_path, quit_action=None):
 
         from backend.app.models import Activity, ActivityGroup, ActivityUnitType, LocalSetting, Record
         with app.app_context():
-            backend_app.db.create_all()
             group = ActivityGroup(name='テストグループ', icon_name='MenuBookIcon')
             activity = Activity(name='メニューバーテスト', unit=ActivityUnitType.MINUTES, group=group)
             backend_app.db.session.add(activity)
@@ -292,6 +299,8 @@ def run_native_app(result_path, quit_action=None):
         except BaseException:
             import traceback
             traceback.print_exc()
+            import faulthandler
+            faulthandler.dump_traceback()
             os._exit(1)
 
     def evaluate(view, script):
@@ -502,6 +511,7 @@ def run_native_app(result_path, quit_action=None):
 
     threading.Thread(target=exercise_lifecycle, daemon=True).start()
     with patch.object(backend_app, 'create_app', return_value=app), \
+            patch.object(app, 'run', side_effect=run_test_server), \
             patch('flask_migrate.upgrade'), \
             patch.object(WebKit, 'WKWebsiteDataStore', IsolatedStore), \
             patch.object(webview, 'create_window', side_effect=create_window):
