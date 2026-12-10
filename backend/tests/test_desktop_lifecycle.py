@@ -190,7 +190,9 @@ def run_native_app(result_path, quit_action=None):
     run_server = app.run
 
     def run_test_server(**kwargs):
-        run_server(**{**kwargs, 'host': '127.0.0.1'})
+        # HTTPServerが起動前に行う名前の逆引きを、テスト用のホスト名に固定する。
+        with patch('socket.getfqdn', return_value='localhost'):
+            run_server(**{**kwargs, 'host': '127.0.0.1'})
     if quit_action:
         import datetime
         from backend.app.routes.stopwatch_routes import _lock
