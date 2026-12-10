@@ -456,6 +456,8 @@ def run_native_app(result_path, quit_action=None):
                 quit_view = window.native.contentView()
             evaluate(quit_view, "document.querySelector('button[aria-label=\"終了・保存\"]').click()")
             wait_for(lambda: evaluate(quit_view, "Boolean(document.querySelector('[role=dialog] input[role=combobox]'))"))
+            # 経過時間に依存せず、保存可能な15分の記録を作る。
+            evaluate(quit_view, """document.querySelector('[role=dialog] button[aria-label="終了時刻の15分前を開始時刻に設定"]').click()""")
             evaluate(quit_view, """(() => {
                 const input = document.querySelector('[role=dialog] input[role=combobox]');
                 Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '保存確認で入力');
