@@ -83,6 +83,9 @@ def create_app(test_config=None):
     if test_config is not None:
         app.config.update(test_config)
 
+    from .dot_integration import install_dot_integration
+    install_dot_integration(app)
+
     # CORSとDBを初期化
     db.init_app(app)
 

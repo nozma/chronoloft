@@ -52,6 +52,7 @@ function dialog(local = true) {
         '@mui/material': new Proxy({}, { get: (_, name) => name }),
         './InfoTooltip': { default: 'InfoTooltip' },
         './LanAccess': { LanSettings: 'LanSettings' },
+        './DotSettings': { default: 'DotSettings' },
         '../i18n/I18nContext': { useI18n: () => ({ t: key => key }) },
         '../contexts/SettingsContext': {
             DEFAULT_SETTINGS: defaults,

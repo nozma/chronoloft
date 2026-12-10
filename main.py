@@ -61,6 +61,9 @@ def run_flask(port):
     app = create_app()
     apply_all_migrations(app)
     desktop_state['app'] = app
+    app.config['API_PORT'] = port
+    from backend.app.dot_integration import register_connection
+    register_connection(app, port)
     from backend.app.external_scheduler import start_external_scheduler
     start_external_scheduler(app)
     print(app.instance_path)

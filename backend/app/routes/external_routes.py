@@ -50,7 +50,8 @@ def authenticate():
     # LAN共有やブラウザーのログインだけでは利用できない。
     if not g.chronoloft_local or request.headers.get('Origin'):
         return jsonify(error='external_api_local_only'), 403
-    token = current_app.config['EXTERNAL_API_TOKEN']
+    from ..dot_integration import external_token
+    token = external_token(current_app)
     if not isinstance(token, str) or len(token) < 32:
         return jsonify(error='external_api_disabled'), 503
     supplied = request.headers.get('Authorization', '')
