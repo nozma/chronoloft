@@ -353,3 +353,22 @@ class ExternalExclusionTests(DatabaseTestCase):
                 self.assertEqual(Record.query.count(), 0)
                 store_raw('{}')
                 self.assertEqual(self.call('GET', '/activities').status_code, 200)
+
+    def test_corrupt_exclusion_does_not_break_other_settings_or_block_explicit_repair(self):
+        key = 'activityExclusions'
+        db.session.connection().exec_driver_sql(
+            'UPDATE local_setting SET value = ? WHERE key = ?', ('{"1":', key))
+        db.session.commit()
+        settings = '/api/settings/local'
+        self.assertEqual(self.client.get(settings).status_code, 200)
+        saved = self.client.patch(settings, json={'language': 'en'})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(self.client.get(settings).json['settings']['language'], 'en')
+        self.assertEqual(self.client.post(settings, json={key: {}}).status_code, 503)
+        self.assertEqual(self.client.patch(settings + '/exclusions',
+                         json={'key': key, 'changes': {'1': False}}).status_code, 503)
+        self.assertEqual(self.call('GET', '/activities').status_code, 503)
+        self.assertEqual(self.client.patch(settings, json={key: {'1': True}}).status_code, 200)
+        result = self.call('GET', '/activities')
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json['items'], [])
