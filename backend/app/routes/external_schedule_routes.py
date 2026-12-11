@@ -93,12 +93,15 @@ def add_schedule():
                                     session_id=session_id, activity_id=target_id,
                                     activity_created_at=target_created, memo=text)
         db.session.add(schedule)
+        db.session.flush()
+        result = schedule_info(schedule)
         db.session.commit()
-        return jsonify(item=schedule_info(schedule)), 201
+        return jsonify(item=result), 201
 
 
 @external_bp.get('/schedules')
 @database_errors
+@external_transaction(write=False)
 def list_schedules():
     status = request.args.get('status', 'pending')
     if status not in ('all', 'pending', 'done', 'skipped', 'cancelled'):
@@ -125,10 +128,12 @@ def cancel_schedule(schedule_id):
             return jsonify(error='schedule_not_found'), 404
         if schedule.status not in ('pending', 'cancelled'):
             return jsonify(error='schedule_already_processed'), 409
-        if schedule.status == 'pending':
-            set_schedule_result(schedule, 'cancelled', now_ms())
-            db.session.commit()
-        return jsonify(item=schedule_info(schedule))
+        if schedule.status == 'cancelled':
+            return jsonify(item=schedule_info(schedule))
+        set_schedule_result(schedule, 'cancelled', now_ms())
+        result = schedule_info(schedule)
+        db.session.commit()
+        return jsonify(item=result)
 
 
 def pending_checkins():
@@ -150,6 +155,7 @@ def checkin_info(checkin, session, activity):
 
 @external_bp.get('/checkins')
 @database_errors
+@external_transaction(write=False)
 def list_checkins():
     return jsonify(items=[checkin_info(*row) for row in pending_checkins().order_by(ExternalCheckin.detected_at)
                           if visible_session(row[1])])

@@ -249,3 +249,71 @@ class ExternalExclusionTests(DatabaseTestCase):
         self.exclude(group=True, enabled=False)
         self.assertEqual(self.call('POST', '/activities', create).json['item']['id'], created_id)
         self.assertEqual(self.call('POST', '/records', record).json['id'], record_id)
+
+    def test_search_during_move_never_returns_excluded_group(self):
+        import sqlite3
+        import tempfile
+        from contextlib import closing
+        from pathlib import Path
+        from unittest.mock import patch
+        from app import create_app
+        from app.routes import external_routes
+
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'synthetic.db'
+            with patch('app.get_os_db_path', return_value=str(path)):
+                app = create_app()
+            app.config.update(EXTERNAL_API_TOKEN=self.app.config['EXTERNAL_API_TOKEN'], DISCORD_RPC_ENABLED=False)
+            try:
+                with app.app_context():
+                    db.create_all()
+                    visible = Activity(name='公開項目', group=ActivityGroup(name='公開グループ'),
+                                       unit=ActivityUnitType.COUNT)
+                    hidden = ActivityGroup(name='非公開グループ')
+                    db.session.add_all([visible, hidden])
+                    db.session.commit()
+                    item_id, hidden_id = visible.id, hidden.id
+                    db.session.remove()
+                    client = app.test_client()
+                    api = '/api/external/v1/activities'
+                    client.patch('/api/settings/local', json={
+                        'groupExclusions': {str(hidden_id): True}, 'activityExclusions': {}})
+                    allowed = external_routes.visible_activity_ids
+                    with closing(sqlite3.connect(path)) as writer:
+                        writer.execute('PRAGMA journal_mode=WAL')
+
+                        def move_after_visibility_check():
+                            ids = allowed()
+                            writer.execute('UPDATE activity SET group_id=? WHERE id=?', (hidden_id, item_id))
+                            writer.commit()
+                            return ids
+
+                        with patch.object(external_routes, 'visible_activity_ids', move_after_visibility_check):
+                            result = client.get(api, headers=self.headers)
+                        self.assertEqual(result.status_code, 200, result.json)
+                        self.assertEqual([item['group_name'] for item in result.json['items']], ['公開グループ'])
+                        self.assertEqual(client.get(api, headers=self.headers).json['items'], [])
+            finally:
+                app.extensions['lan_auth_db'].close()
+                with app.app_context():
+                    db.session.remove()
+                    db.engine.dispose()
+
+    def test_start_response_does_not_read_group_again_after_commit(self):
+        from unittest.mock import patch
+
+        hidden = ActivityGroup(name='非公開グループ')
+        db.session.add(hidden)
+        db.session.commit()
+        hidden_id = hidden.id
+        self.client.patch('/api/settings/local', json={'groupExclusions': {str(hidden_id): True}})
+
+        def move_after_commit(session):
+            db.session.get(Activity, self.activity_id).group_id = hidden_id
+            db.session.commit()
+
+        with patch('app.routes.stopwatch_routes.sync_discord', side_effect=move_after_commit):
+            response = self.call('POST', '/sessions', {'activity_id': self.activity_id})
+        self.assertEqual(response.status_code, 201, response.json)
+        self.assertEqual(response.json['item']['activity_group'], '学習')
+        self.assertEqual(self.call('GET', '/sessions/active').json['items'], [])

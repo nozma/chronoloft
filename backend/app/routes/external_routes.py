@@ -244,6 +244,7 @@ def delete_confirmation(resource):
 
 @external_bp.get('/activities')
 @database_errors
+@external_transaction(write=False)
 def search():
     query = normalize(request.args.get('q', ''))
     if len(query) > 160:
@@ -263,6 +264,7 @@ def search():
 
 @external_bp.get('/activity-groups')
 @database_errors
+@external_transaction(write=False)
 def activity_groups():
     excluded = excluded_group_ids()
     return jsonify(items=[dict(id=group.id, name=group.name)
@@ -272,6 +274,7 @@ def activity_groups():
 
 @external_bp.get('/activities/<int:activity_id>')
 @database_errors
+@external_transaction(write=False)
 def get_external_activity(activity_id):
     item = load_activity(activity_id)
     if item is None:
@@ -375,7 +378,7 @@ def delete_external_activity(activity_id):
 @external_bp.get('/sessions/active')
 @database_errors
 def active():
-    with _lock:
+    with _lock, external_transaction(write=False):
         items = StopwatchSession.query.filter(StopwatchSession.status.in_(['running', 'confirming'])).all()
         managed_ids = managed_main_device_ids()
         allowed_ids = visible_activity_ids()
@@ -416,7 +419,7 @@ def start():
         values, is_local = managed_start_values(session_id, item.id, started, text)
         # 入力ハッシュも共通処理のコミットで同時に保存する。
         db.session.add(ExternalSessionRequest(key=request_key, fingerprint=digest))
-        return start_session(values, is_local=is_local)
+        return start_session(values, is_local=is_local, snapshot_response=True)
 
 
 @external_bp.post('/sessions/<session_id>/finish')
@@ -439,7 +442,7 @@ def finish(session_id):
         elif item.started_at > time.time() * 1000:
             raise InvalidInput('end_before_start')
         # 指定された停止時刻以後の記録を、同じ分にあっても結合判定に含めない。
-        return operate_session(session_id, 'complete', dict(revision=data['revision']), measured_end_ms=end_ms)
+        return operate_session(session_id, 'complete', dict(revision=data['revision']), measured_end_ms=end_ms, snapshot_response=True)
 
 
 def record_value(value):
@@ -540,6 +543,7 @@ def query_number(field, default=None, *, minimum=1, maximum=9223372036854775807)
 
 @external_bp.get('/records')
 @database_errors
+@external_transaction(write=False)
 def list_external_records():
     activity_id = query_number('activity_id')
     limit = query_number('limit', 25, maximum=100)
