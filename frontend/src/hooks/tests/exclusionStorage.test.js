@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../useLocalStorageState.js', import.meta.url), 'utf8')
     .replace(/^import .*;\n/gm, '').replace('export default useLocalStorageState;', '');
 
-function harness(key, runEffects = false, corruptCache = false, panel = false) {
+function harness(key, runEffects = false, corruptCache = false, panel = false, saved = '{"1":true}') {
     let value;
     let initialized = false;
     let index = 0;
@@ -18,7 +18,7 @@ function harness(key, runEffects = false, corruptCache = false, panel = false) {
     let save = async () => {};
     const context = vm.createContext({
         Promise, isMenuBarPanel: () => panel, console: { error() {} },
-        localStorage: { getItem: () => corruptCache ? '{broken' : '{"1":true}', setItem: (...args) => writes.push(args) },
+        localStorage: { getItem: () => corruptCache ? '{broken' : saved, setItem: (...args) => writes.push(args) },
         useState: init => {
             if (!initialized) { value = init(); initialized = true; }
             return [value, next => { value = typeof next === 'function' ? next(value) : next; }];
@@ -104,5 +104,24 @@ test('メニューバーパネルの初回表示と再表示は除外設定を�
         assert.deepEqual(h.value, {});
         assert.equal(h.calls.length, 0);
         assert.equal(h.writes.length, 0);
+    }
+});
+
+test('旧形式のIDを含む除外設定も画面で解除し、同じIDで変更を送る', async () => {
+    for (const key of ['activityExclusions', 'groupExclusions']) {
+        const h = harness(key, true, false, false, '{"01":true,"1":false,"9007199254740993":true}');
+        const [, set] = h.render();
+        assert.deepEqual(h.value, { 1: true, '9007199254740993': true });
+        await set(previous => {
+            const next = { ...previous };
+            delete next['1'];
+            return next;
+        });
+        assert.deepEqual(h.value, { '9007199254740993': true });
+        const [, next, initial, previous] = h.calls.at(-1);
+        assert.equal(initial, false);
+        assert.equal(previous['1'], true);
+        assert.equal(next['1'], undefined);
+        assert.equal(next['01'], undefined);
     }
 });

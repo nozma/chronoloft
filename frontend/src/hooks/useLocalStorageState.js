@@ -2,6 +2,18 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { isMenuBarPanel } from '../utils/desktop';
 import { mirrorExclusions } from '../services/settings';
 
+function normalizeExclusionIds(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const result = Object.create(null);
+  for (const [id, excluded] of Object.entries(value)) {
+    // 不正な値はそのまま検証に渡し、有効なIDだけを文字列のまま揃える。
+    if (!/^[0-9]{1,19}$/.test(id) || typeof excluded !== 'boolean') return value;
+    const canonical = id.replace(/^0+(?=[0-9])/, '');
+    result[canonical] = Boolean(result[canonical]) || excluded;
+  }
+  return result;
+}
+
 /**
  * 指定したキーのローカルストレージの値を状態として管理するカスタムフック
  * @param {string} key - ローカルストレージのキー
@@ -16,7 +28,8 @@ function useLocalStorageState(key, defaultValue) {
   const [state, setState] = useState(() => {
     try {
       const stored = localStorage.getItem(key);
-      return stored !== null ? JSON.parse(stored) : defaultValue;
+      const value = stored !== null ? JSON.parse(stored) : defaultValue;
+      return isExclusion ? normalizeExclusionIds(value) : value;
     } catch (error) {
       if (isExclusion) readFailure.current = error;
       console.error(`Error parsing localStorage key "${key}":`, error);
