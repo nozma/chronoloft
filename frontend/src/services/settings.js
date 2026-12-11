@@ -173,3 +173,30 @@ export function subscribeSettings(listener) {
         }
     };
 }
+
+
+let exclusionQueue = Promise.resolve();
+const initializedExclusions = new Set();
+export function mirrorExclusions(key, value, initial = false, previous = {}) {
+    // 他端末の保存や画面の設定値には触れず、起動端末の除外判定だけを渡す。
+    const operation = exclusionQueue.catch(() => {}).then(async () => {
+        await loadSettings();
+        if (!snapshot.local) return;
+        if (initial || !initializedExclusions.has(key)) {
+            // 取り込み失敗後に差分だけで初期化し、既存の除外を失わないようにする。
+            await request('/api/settings/local', 'POST', { [key]: initial ? value : previous });
+            initializedExclusions.add(key);
+        }
+        if (!initial) {
+            const changes = {};
+            for (const id of new Set([...Object.keys(previous || {}), ...Object.keys(value || {})])) {
+                if (Boolean(previous?.[id]) !== Boolean(value?.[id])) changes[id] = Boolean(value?.[id]);
+            }
+            if (Object.keys(changes).length) {
+                await request('/api/settings/local/exclusions', 'PATCH', { key, changes });
+            }
+        }
+    });
+    exclusionQueue = operation;
+    return operation;
+}

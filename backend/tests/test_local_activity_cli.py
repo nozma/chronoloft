@@ -17,7 +17,7 @@ from werkzeug.serving import make_server
 
 from app import create_app, db
 from app.external_scheduler import run_scheduler_cycle
-from app.models import Activity, ActivityGroup, ActivityUnitType, Record, StopwatchSession
+from app.models import Activity, ActivityGroup, ActivityUnitType, Record, StopwatchSession, LocalSetting
 
 CLI = Path(__file__).resolve().parents[1] / 'local_activity.py'
 
@@ -33,6 +33,8 @@ def isolated_server():
             with app.app_context():
                 assert db.engine.url.database == ':memory:'
                 db.create_all()
+                db.session.add_all([LocalSetting(key=key, value={})
+                                    for key in ('groupExclusions', 'activityExclusions')])
                 group = ActivityGroup(name='Dot試験用')
                 db.session.add_all([
                     Activity(name='読書', reading='どくしょ', group=group, unit=ActivityUnitType.MINUTES),
@@ -63,6 +65,28 @@ class LocalActivityCliTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 listener.join()
+
+    def test_exclusions_from_external_ai_process(self):
+        with self.cli_mac_profile() as (app, _, run, call):
+            item, = call('search', '読書')['items']
+            aid = str(item['id'])
+            record = call('record', aid, '5', '--key', 'privacy-record', '--memo', '秘密の記録')
+            session = call('start', aid, '--key', 'privacy-session')['item']
+            for key, target in (('activityExclusions', item['id']), ('groupExclusions', item['group_id'])):
+                with self.subTest(key=key):
+                    response = app.test_client().patch('/api/settings/local', json={key: {str(target): True}})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(call('search', '読書')['items'], [])
+                    self.assertEqual(call('records', '--activity-id', aid)['items'], [])
+                    self.assertEqual(call('status')['items'], [])
+                    for args in (('activity', aid), ('record-detail', str(record['id'])),
+                                 ('start', aid, '--key', 'privacy-session'),
+                                 ('finish', session['id'], '--revision', str(session['revision']))):
+                        denied = run(*args)
+                        self.assertNotEqual(denied.returncode, 0, denied.stdout)
+                        self.assertNotIn('秘密', denied.stdout + denied.stderr)
+                    app.test_client().patch('/api/settings/local', json={key: {}})
+                    self.assertEqual(call('activity', aid)['item']['id'], item['id'])
 
     def test_separate_processes_save_once(self):
         with self.cli_server() as (app, env):

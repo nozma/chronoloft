@@ -33,15 +33,27 @@ function client(server = {}, { saved = {}, local = true } = {}) {
                 if (result) return result;
             }
             if (path === '/api/auth/status') return response({ local });
-            assert.equal(path, '/api/settings/local');
             const data = options.body && JSON.parse(options.body);
+            if (path === '/api/settings/local/exclusions') {
+                const value = { ...server[data.key] };
+                for (const [id, excluded] of Object.entries(data.changes)) {
+                    value[id] = excluded;
+                }
+                server[data.key] = value;
+                return response({ settings: { ...server } });
+            }
+            assert.equal(path, '/api/settings/local');
             for (const [key, value] of Object.entries(data || {})) {
-                if (options.method === 'PATCH' || !(key in server)) server[key] = value;
+                if (options.method === 'POST' && (key === 'groupExclusions' || key === 'activityExclusions')) {
+                    const merged = { ...server[key] };
+                    for (const [id, excluded] of Object.entries(value)) if (excluded && !(id in merged)) merged[id] = true;
+                    server[key] = merged;
+                } else if (options.method === 'PATCH' || !(key in server)) server[key] = value;
             }
             return response({ settings: { ...server } });
         },
     });
-    vm.runInContext(source + '\nthis.api = { loadSettings, refreshSettings, saveSettings, subscribeSettings, getSettingsSnapshot };', context);
+    vm.runInContext(source + '\nthis.api = { mirrorExclusions, loadSettings, refreshSettings, saveSettings, subscribeSettings, getSettingsSnapshot };', context);
     return {
         ...context.api, storage, calls, events,
         get settings() { return context.api.getSettingsSnapshot().settings; },
@@ -185,4 +197,69 @@ test('Dock表示は再起動後も復元され、真偽値以外は保存しな�
     await restarted.loadSettings();
     assert.equal(restarted.settings.showDockIcon, true);
     await assert.rejects(restarted.saveSettings({ showDockIcon: 'false' }));
+});
+
+test('集計除外は起動端末だけに反映し、画面用の設定は変更しない', async () => {
+    const server = {};
+    const app = client(server);
+    await app.loadSettings();
+    const before = copy(app.settings);
+    await app.mirrorExclusions('groupExclusions', { 12: true });
+    assert.deepEqual(server.groupExclusions, { 12: true });
+    assert.deepEqual(copy(app.settings), before);
+    const remote = client(server, { local: false });
+    await remote.mirrorExclusions('groupExclusions', { 99: true });
+    assert.deepEqual(server.groupExclusions, { 12: true });
+});
+
+test('集計除外の反映失敗を通知し、次回の変更で回復する', async () => {
+    const server = {};
+    const app = client(server);
+    await app.loadSettings();
+    app.fail(true);
+    await assert.rejects(app.mirrorExclusions('activityExclusions', { 1: true }));
+    assert.equal(server.activityExclusions, undefined);
+    app.fail(false);
+    await app.mirrorExclusions('activityExclusions', { 1: true });
+    assert.deepEqual(server.activityExclusions, { 1: true });
+});
+
+test('別ブラウザーの初回表示で起動端末の除外設定を消さない', async () => {
+    const server = {};
+    const app = client(server);
+    await app.mirrorExclusions('activityExclusions', { 1: true }, true);
+    const browser = client(server);
+    await browser.mirrorExclusions('activityExclusions', {}, true);
+    assert.deepEqual(server.activityExclusions, { 1: true });
+    await app.mirrorExclusions('activityExclusions', {}, false, { 1: true });
+    assert.deepEqual(server.activityExclusions, { 1: false });
+});
+
+
+test('別画面の古い除外一覧から操作しても、操作しない項目の除外を解除しない', async () => {
+    const server = {};
+    const app = client(server);
+    const browser = client(server);
+    await app.mirrorExclusions('activityExclusions', { 1: true });
+    await browser.mirrorExclusions('activityExclusions', { 2: true }, false, {});
+    assert.deepEqual(server.activityExclusions, { 1: true, 2: true });
+    await browser.mirrorExclusions('activityExclusions', {}, false, { 2: true });
+    assert.deepEqual(server.activityExclusions, { 1: true, 2: false });
+    await browser.mirrorExclusions('activityExclusions', {}, true);
+    await app.mirrorExclusions('activityExclusions', { 3: true }, true);
+    assert.deepEqual(server.activityExclusions, { 1: true, 2: false, 3: true });
+});
+
+test('初回取り込みに失敗した後の変更でも、元からの除外をすべて取り込む', async () => {
+    const server = {};
+    const app = client(server);
+    await app.loadSettings();
+    app.intercept((path, options) => {
+        if (path === '/api/settings/local' && options.method === 'POST') throw new Error('offline');
+    });
+    await assert.rejects(app.mirrorExclusions('activityExclusions', { 1: true, 2: true }, true));
+    assert.equal(server.activityExclusions, undefined);
+    app.intercept(null);
+    await app.mirrorExclusions('activityExclusions', { 1: true, 2: true, 3: true }, false, { 1: true, 2: true });
+    assert.deepEqual(server.activityExclusions, { 1: true, 2: true, 3: true });
 });

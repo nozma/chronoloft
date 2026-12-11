@@ -131,9 +131,12 @@ def milliseconds(value, *, allow_future=False):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value <= latest
 
 
-def default_start_time():
-    # FILLと同じく、アクティビティを絞らず保存済み記録の最新の終了時刻を見る。
-    latest_end = db.session.query(func.max(Record.created_at)).scalar()
+def default_start_time(*, activity_ids=None):
+    # 通常画面は全記録、外部APIは参照可能な記録の最新終了時刻を使う。
+    query = db.session.query(func.max(Record.created_at))
+    if activity_ids is not None:
+        query = query.filter(Record.activity_id.in_(activity_ids))
+    latest_end = query.scalar()
     now = time.time() * 1000
     if latest_end is None:
         return now
@@ -141,13 +144,17 @@ def default_start_time():
     return max(now, min(end_ms, MAX_TIMESTAMP_MS))
 
 
+def session_connected(session_id):
+    with discord_routes._discord_lock:
+        return any(session == session_id and (manager := discord_routes.DISCORD_MANAGERS.get(group))
+                        and manager.is_connected()
+                        for group, session in discord_routes.DISCORD_SESSIONS.items())
+
+
 def serialize(item):
     device = db.session.get(StopwatchDevice, item.device_id)
     activity = db.session.get(Activity, item.activity_id)
-    with discord_routes._discord_lock:
-        connected = any(session == item.id and (manager := discord_routes.DISCORD_MANAGERS.get(group))
-                        and manager.is_connected()
-                        for group, session in discord_routes.DISCORD_SESSIONS.items())
+    connected = session_connected(item.id)
     return dict(id=item.id, device_id=item.device_id, device_name=device.name,
                 is_local=device.is_local, slot=item.slot, activity_id=item.activity_id,
                 activity_name=activity.name if activity else '削除済み',
@@ -258,7 +265,7 @@ def start_stopwatch():
         return start_session(data, g.chronoloft_local)
 
 
-def start_session(data, is_local, *, before_commit=None, sync_after=True):
+def start_session(data, is_local, *, before_commit=None, sync_after=True, snapshot_response=False):
     """画面と外部APIで共用する計測開始処理。"""
     data = data if isinstance(data, dict) else {}
     if not valid_id(data.get('id')) or not valid_id(data.get('device_id')) or data.get('slot', 'main') not in ('main', 'sub'):
@@ -298,12 +305,17 @@ def start_session(data, is_local, *, before_commit=None, sync_after=True):
         try:
             if before_commit:
                 before_commit()
+            if snapshot_response:
+                db.session.flush()
+                result = serialize(item)
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
             return jsonify(error='この端末では既に計測中です。画面を更新してください。'), 409
         error = sync_discord(item) if sync_after else None
-        return jsonify(item=serialize(item), server_now=time.time() * 1000, discord_error=error), 201
+        if snapshot_response:
+            result['discord_connected'] = session_connected(result['id'])
+        return jsonify(item=result if snapshot_response else serialize(item), server_now=time.time() * 1000, discord_error=error), 201
 
 
 @stopwatch_bp.post('/api/stopwatches/<session_id>/<action>')
@@ -317,7 +329,7 @@ def operate_stopwatch(session_id, action):
     return operate_session(session_id, action, data)
 
 
-def operate_session(session_id, action, data, *, measured_end_ms=None, before_commit=None):
+def operate_session(session_id, action, data, *, measured_end_ms=None, before_commit=None, snapshot_response=False):
     """画面と外部APIで共用する更新・記録確定処理。"""
     data = data if isinstance(data, dict) else {}
     with _lock:
@@ -434,6 +446,10 @@ def operate_session(session_id, action, data, *, measured_end_ms=None, before_co
         db.session.expire(item)
         if before_commit:
             before_commit()
+        if snapshot_response:
+            result = serialize(item)
         db.session.commit()
         error = sync_discord(item)
-        return jsonify(item=serialize(item), server_now=time.time() * 1000, discord_error=error)
+        if snapshot_response:
+            result['discord_connected'] = session_connected(result['id'])
+        return jsonify(item=result if snapshot_response else serialize(item), server_now=time.time() * 1000, discord_error=error)

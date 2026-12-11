@@ -1,6 +1,7 @@
 """外部計測の予約と確認候補をローカル認証の対象にする。"""
 import datetime as dt
 import uuid
+from itertools import islice
 
 from flask import jsonify, request
 
@@ -8,7 +9,7 @@ from .. import db
 from ..external_scheduler import now_ms, set_schedule_result
 from ..models import Activity, ActivityUnitType, ExternalCheckin, ExternalSchedule, StopwatchSession
 from .external_routes import (InvalidInput, activity, body, external_bp, external_transaction,
-                              fingerprint, key, memo, query_number, utc_timestamp)
+                              fingerprint, key, memo, query_number, utc_timestamp, visible_activity_ids, visible_session)
 from .stopwatch_routes import database_errors, managed_main_device_ids, managed_main_session, milliseconds, valid_id
 
 SCHEDULE_NAMESPACE = uuid.UUID('25632751-886f-4086-ad02-4ebc628a09a7')
@@ -16,6 +17,15 @@ SCHEDULE_NAMESPACE = uuid.UUID('25632751-886f-4086-ad02-4ebc628a09a7')
 
 def as_utc(value):
     return dt.datetime.fromtimestamp(value / 1000, dt.timezone.utc).isoformat() if value is not None else None
+
+
+def visible_schedule(item, allowed_ids=None):
+    if allowed_ids is None:
+        allowed_ids = visible_activity_ids()
+    if item is None or item.activity_id not in allowed_ids:
+        return False
+    session = db.session.get(StopwatchSession, item.session_id)
+    return session is None or visible_session(session, allowed_ids)
 
 
 def schedule_info(item):
@@ -46,6 +56,8 @@ def add_schedule():
     with external_transaction(write=True):
         previous = db.session.get(ExternalSchedule, schedule_id)
         if previous:
+            if not visible_schedule(previous):
+                return jsonify(error='schedule_not_found'), 404
             if previous.fingerprint != digest:
                 return jsonify(error='idempotency_conflict'), 409
             return jsonify(item=schedule_info(previous))
@@ -63,6 +75,8 @@ def add_schedule():
                 raise InvalidInput('session_id_required')
             session = db.session.get(StopwatchSession, session_id)
             if session:
+                if not visible_session(session):
+                    return jsonify(error='session_not_found'), 404
                 if not managed_main_session(session):
                     return jsonify(error='external_session_required'), 403
                 if session.status != 'running' or due < session.started_at:
@@ -70,7 +84,7 @@ def add_schedule():
                 target_id, target_created = session.activity_id, None
             else:
                 planned = ExternalSchedule.query.filter_by(session_id=session_id, kind='start', status='pending').first()
-                if planned is None:
+                if not visible_schedule(planned):
                     return jsonify(error='session_not_found'), 404
                 if due <= planned.due_at:
                     raise InvalidInput('end_before_start')
@@ -79,22 +93,28 @@ def add_schedule():
                                     session_id=session_id, activity_id=target_id,
                                     activity_created_at=target_created, memo=text)
         db.session.add(schedule)
+        db.session.flush()
+        result = schedule_info(schedule)
         db.session.commit()
-        return jsonify(item=schedule_info(schedule)), 201
+        return jsonify(item=result), 201
 
 
 @external_bp.get('/schedules')
 @database_errors
+@external_transaction(write=False)
 def list_schedules():
     status = request.args.get('status', 'pending')
     if status not in ('all', 'pending', 'done', 'skipped', 'cancelled'):
         raise InvalidInput('invalid_schedule_status')
     limit = query_number('limit', 25, maximum=100)
-    schedules = ExternalSchedule.query
+    allowed_ids = visible_activity_ids()
+    schedules = ExternalSchedule.query.filter(ExternalSchedule.activity_id.in_(allowed_ids))
     if status != 'all':
         schedules = schedules.filter_by(status=status)
     order = ExternalSchedule.due_at if status == 'pending' else ExternalSchedule.due_at.desc()
-    return jsonify(items=[schedule_info(item) for item in schedules.order_by(order, ExternalSchedule.id).limit(limit)])
+    items = (schedule_info(item) for item in schedules.order_by(order, ExternalSchedule.id)
+             if visible_schedule(item, allowed_ids))
+    return jsonify(items=list(islice(items, limit)))
 
 
 @external_bp.post('/schedules/<schedule_id>/cancel')
@@ -104,14 +124,16 @@ def cancel_schedule(schedule_id):
         raise InvalidInput('schedule_id_required')
     with external_transaction(write=True):
         schedule = db.session.get(ExternalSchedule, schedule_id)
-        if schedule is None:
+        if not visible_schedule(schedule):
             return jsonify(error='schedule_not_found'), 404
         if schedule.status not in ('pending', 'cancelled'):
             return jsonify(error='schedule_already_processed'), 409
-        if schedule.status == 'pending':
-            set_schedule_result(schedule, 'cancelled', now_ms())
-            db.session.commit()
-        return jsonify(item=schedule_info(schedule))
+        if schedule.status == 'cancelled':
+            return jsonify(item=schedule_info(schedule))
+        set_schedule_result(schedule, 'cancelled', now_ms())
+        result = schedule_info(schedule)
+        db.session.commit()
+        return jsonify(item=result)
 
 
 def pending_checkins():
@@ -120,6 +142,7 @@ def pending_checkins():
     ).join(Activity, Activity.id == StopwatchSession.activity_id).filter(
         StopwatchSession.device_id.in_(managed_main_device_ids()), StopwatchSession.slot == 'main',
         StopwatchSession.status == 'running',
+        Activity.id.in_(visible_activity_ids()),
         ExternalCheckin.claimed_at.is_(None))
 
 
@@ -132,8 +155,10 @@ def checkin_info(checkin, session, activity):
 
 @external_bp.get('/checkins')
 @database_errors
+@external_transaction(write=False)
 def list_checkins():
-    return jsonify(items=[checkin_info(*row) for row in pending_checkins().order_by(ExternalCheckin.detected_at)])
+    return jsonify(items=[checkin_info(*row) for row in pending_checkins().order_by(ExternalCheckin.detected_at)
+                          if visible_session(row[1])])
 
 
 @external_bp.post('/checkins/<session_id>/claim')
@@ -143,7 +168,7 @@ def claim_checkin(session_id):
         raise InvalidInput('session_id_required')
     with external_transaction(write=True):
         row = pending_checkins().filter(ExternalCheckin.session_id == session_id).first()
-        if not row:
+        if not row or not visible_session(row[1]):
             return jsonify(error='checkin_unavailable'), 409
         checkin = row[0]
         checkin.claimed_at = now_ms()

@@ -156,6 +156,7 @@ def run_normal_start(mode):
     def exercise(**kwargs):
         app, = captured
         client = app.test_client()
+        client.patch('/api/settings/local', json={'groupExclusions': {}, 'activityExclusions': {}})
         assert not os.environ.get('CHRONOLOFT_EXTERNAL_API_TOKEN')
         expected_port = 5181 if mode == 'reconnect' else 5180
         assert app.config['API_PORT'] == expected_port
