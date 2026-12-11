@@ -39,13 +39,14 @@ def install_local_settings(app):
                     if key in ('groupExclusions', 'activityExclusions'):
                         value = normalize_exclusions(value)
                         previous = db.session.get(LocalSetting, key)
+                        if request.method == 'POST':
+                            # 初回取り込みは除外の追加だけを対象にする。
+                            value = {item: True for item, excluded in value.items() if excluded}
                         if request.method == 'POST' and previous:
                             if not valid(key, previous.value):
                                 return jsonify(error='exclusion_settings_unavailable'), 503
-                            # 初回取り込みは除外の追加だけを反映し、別画面の除外を解除しない。
-                            stored = normalize_exclusions(previous.value)
-                            value = {item: stored.get(item, False) or value.get(item, False)
-                                     for item in stored.keys() | value.keys()}
+                            # 古い画面を開いても、保存済みの解除を取り消さない。
+                            value.update(normalize_exclusions(previous.value))
                     statement = insert(LocalSetting).values(key=key, value=value)
                     # 初回取り込みでは、他の画面が保存済みの値を上書きしない。
                     statement = (statement.on_conflict_do_nothing(index_elements=['key'])
@@ -76,11 +77,8 @@ def install_local_settings(app):
                 return jsonify(error='exclusion_settings_unavailable'), 503
             value = normalize_exclusions(previous.value)
             # 画面の古い全件スナップショットではなく、操作したIDだけを反映する。
-            for item, excluded in normalize_exclusions(data['changes']).items():
-                if excluded:
-                    value[item] = True
-                else:
-                    value.pop(item, None)
+            # False も保持して、未取り込みのIDと明示的に解除したIDを区別する。
+            value.update(normalize_exclusions(data['changes']))
             db.session.execute(insert(LocalSetting).values(key=key, value=value).on_conflict_do_update(
                 index_elements=['key'], set_={'value': value}))
             db.session.commit()

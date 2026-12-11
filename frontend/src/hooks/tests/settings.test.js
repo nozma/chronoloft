@@ -37,8 +37,7 @@ function client(server = {}, { saved = {}, local = true } = {}) {
             if (path === '/api/settings/local/exclusions') {
                 const value = { ...server[data.key] };
                 for (const [id, excluded] of Object.entries(data.changes)) {
-                    if (excluded) value[id] = true;
-                    else delete value[id];
+                    value[id] = excluded;
                 }
                 server[data.key] = value;
                 return response({ settings: { ...server } });
@@ -47,7 +46,7 @@ function client(server = {}, { saved = {}, local = true } = {}) {
             for (const [key, value] of Object.entries(data || {})) {
                 if (options.method === 'POST' && (key === 'groupExclusions' || key === 'activityExclusions')) {
                     const merged = { ...server[key] };
-                    for (const [id, excluded] of Object.entries(value)) if (excluded) merged[id] = true;
+                    for (const [id, excluded] of Object.entries(value)) if (excluded && !(id in merged)) merged[id] = true;
                     server[key] = merged;
                 } else if (options.method === 'PATCH' || !(key in server)) server[key] = value;
             }
@@ -233,7 +232,7 @@ test('別ブラウザーの初回表示で起動端末の除外設定を消さ�
     await browser.mirrorExclusions('activityExclusions', {}, true);
     assert.deepEqual(server.activityExclusions, { 1: true });
     await app.mirrorExclusions('activityExclusions', {}, false, { 1: true });
-    assert.deepEqual(server.activityExclusions, {});
+    assert.deepEqual(server.activityExclusions, { 1: false });
 });
 
 
@@ -245,10 +244,10 @@ test('別画面の古い除外一覧から操作しても、操作しない項�
     await browser.mirrorExclusions('activityExclusions', { 2: true }, false, {});
     assert.deepEqual(server.activityExclusions, { 1: true, 2: true });
     await browser.mirrorExclusions('activityExclusions', {}, false, { 2: true });
-    assert.deepEqual(server.activityExclusions, { 1: true });
+    assert.deepEqual(server.activityExclusions, { 1: true, 2: false });
     await browser.mirrorExclusions('activityExclusions', {}, true);
     await app.mirrorExclusions('activityExclusions', { 3: true }, true);
-    assert.deepEqual(server.activityExclusions, { 1: true, 3: true });
+    assert.deepEqual(server.activityExclusions, { 1: true, 2: false, 3: true });
 });
 
 test('初回取り込みに失敗した後の変更でも、元からの除外をすべて取り込む', async () => {

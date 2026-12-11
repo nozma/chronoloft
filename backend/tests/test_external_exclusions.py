@@ -154,7 +154,7 @@ class ExternalExclusionTests(DatabaseTestCase):
                 self.assertEqual(response.json['settings'][key], {'1': True, '2': True})
                 self.client.post('/api/settings/local', json={key: {}})
                 self.client.patch('/api/settings/local/exclusions', json={'key': key, 'changes': {'2': False}})
-                self.assertEqual(db.session.get(LocalSetting, key).value, {'1': True})
+                self.assertEqual(db.session.get(LocalSetting, key).value, {'1': True, '2': False})
                 self.assertEqual(self.call('GET', '/activities').json['items'], [])
                 denied = self.client.patch('/api/settings/local/exclusions',
                                           json={'key': key, 'changes': {'1': False}},
@@ -317,3 +317,22 @@ class ExternalExclusionTests(DatabaseTestCase):
         self.assertEqual(response.status_code, 201, response.json)
         self.assertEqual(response.json['item']['activity_group'], '学習')
         self.assertEqual(self.call('GET', '/sessions/active').json['items'], [])
+
+    def test_stale_import_cannot_reverse_explicit_unexclude(self):
+        for key in ('activityExclusions', 'groupExclusions'):
+            with self.subTest(key=key):
+                item = db.session.get(Activity, self.activity_id)
+                target = str(item.id if key == 'activityExclusions' else item.group_id)
+                stale = {key: {target: True}}
+                self.client.post('/api/settings/local', json=stale)
+                self.assertEqual(self.call('GET', '/activities').json['items'], [])
+                def change(excluded):
+                    response = self.client.patch('/api/settings/local/exclusions',
+                                                 json={'key': key, 'changes': {target: excluded}})
+                    self.assertEqual(response.status_code, 200, response.json)
+                change(False)
+                self.client.post('/api/settings/local', json=stale)
+                self.assertEqual(self.call('GET', f'/activities/{item.id}').status_code, 200)
+                change(True)
+                self.assertEqual(self.call('GET', f'/activities/{item.id}').status_code, 404)
+                change(False)
