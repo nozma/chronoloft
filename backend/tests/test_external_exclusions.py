@@ -336,3 +336,20 @@ class ExternalExclusionTests(DatabaseTestCase):
                 change(True)
                 self.assertEqual(self.call('GET', f'/activities/{item.id}').status_code, 404)
                 change(False)
+
+    def test_unreadable_exclusion_json_blocks_reads_and_writes_until_repaired(self):
+        for key in ('activityExclusions', 'groupExclusions'):
+            with self.subTest(key=key):
+                def store_raw(value):
+                    db.session.connection().exec_driver_sql(
+                        'UPDATE local_setting SET value = ? WHERE key = ?', (value, key))
+                    db.session.commit()
+
+                store_raw('{"1":')
+                for response in (self.call('GET', '/activities'),
+                                 self.call('POST', '/records', {'activity_id': self.activity_id, 'value': 1})):
+                    self.assertEqual(response.status_code, 503)
+                    self.assertEqual(response.json, {'error': 'exclusion_settings_unavailable'})
+                self.assertEqual(Record.query.count(), 0)
+                store_raw('{}')
+                self.assertEqual(self.call('GET', '/activities').status_code, 200)

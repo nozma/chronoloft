@@ -58,30 +58,40 @@ def authenticate():
     supplied = request.headers.get('Authorization', '')
     if not secrets.compare_digest(supplied.encode(), ('Bearer ' + token).encode()):
         return jsonify(error='unauthorized'), 401
-    settings = {row.key: row.value for row in LocalSetting.query.filter(
-        LocalSetting.key.in_(('groupExclusions', 'activityExclusions')))}
+    read_exclusions()
+
+
+class ExclusionsUnavailable(Exception):
+    pass
+
+
+@external_bp.errorhandler(ExclusionsUnavailable)
+def exclusions_unavailable(_error):
+    return jsonify(error='exclusion_settings_unavailable'), 503
+
+
+def read_exclusions():
+    # JSONの復号はDBから行を取得する時点で実行される。
+    try:
+        settings = dict(db.session.query(LocalSetting.key, LocalSetting.value).filter(
+            LocalSetting.key.in_(('groupExclusions', 'activityExclusions'))).all())
+    except (ValueError, RecursionError) as error:
+        raise ExclusionsUnavailable() from error
     if len(settings) != 2 or not all(valid_local_setting(key, value) for key, value in settings.items()):
-        return jsonify(error='exclusion_settings_unavailable'), 503
+        raise ExclusionsUnavailable()
+    return normalize_exclusions(settings['groupExclusions']), normalize_exclusions(settings['activityExclusions'])
 
 
 def visible_activity_ids():
-    # 起動端末の設定だけを使い、取り込み前や破損時は公開しない。
-    settings = {row.key: row.value for row in LocalSetting.query.filter(
-        LocalSetting.key.in_(('groupExclusions', 'activityExclusions')))}
-    if len(settings) != 2 or not all(valid_local_setting(key, value) for key, value in settings.items()):
-        return set()
-    groups = normalize_exclusions(settings['groupExclusions'])
-    activities = normalize_exclusions(settings['activityExclusions'])
+    groups, activities = read_exclusions()
     return {item.id for item in db.session.query(Activity.id, Activity.group_id)
             if not activities.get(str(item.id))
             and not groups.get(str(item.group_id))}
 
 
 def excluded_group_ids():
-    groups = db.session.get(LocalSetting, 'groupExclusions')
-    if groups and valid_local_setting('groupExclusions', groups.value):
-        return {key for key, value in normalize_exclusions(groups.value).items() if value}
-    return {str(item.id) for item in ActivityGroup.query}
+    groups, _ = read_exclusions()
+    return {key for key, value in groups.items() if value}
 
 
 def visible(item):
