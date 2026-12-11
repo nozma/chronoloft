@@ -176,11 +176,22 @@ export function subscribeSettings(listener) {
 
 
 let exclusionQueue = Promise.resolve();
-export function mirrorExclusions(key, value, initial = false) {
+export function mirrorExclusions(key, value, initial = false, previous = {}) {
     // 他端末の保存や画面の設定値には触れず、起動端末の除外判定だけを渡す。
     const operation = exclusionQueue.catch(() => {}).then(async () => {
         await loadSettings();
-        if (snapshot.local) await request('/api/settings/local', initial ? 'POST' : 'PATCH', { [key]: value });
+        if (!snapshot.local) return;
+        if (initial) {
+            await request('/api/settings/local', 'POST', { [key]: value });
+        } else {
+            const changes = {};
+            for (const id of new Set([...Object.keys(previous || {}), ...Object.keys(value || {})])) {
+                if (Boolean(previous?.[id]) !== Boolean(value?.[id])) changes[id] = Boolean(value?.[id]);
+            }
+            if (Object.keys(changes).length) {
+                await request('/api/settings/local/exclusions', 'PATCH', { key, changes });
+            }
+        }
     });
     exclusionQueue = operation;
     return operation;

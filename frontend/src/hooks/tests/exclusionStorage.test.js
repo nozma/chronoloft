@@ -6,29 +6,36 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../useLocalStorageState.js', import.meta.url), 'utf8')
     .replace(/^import .*;\n/gm, '').replace('export default useLocalStorageState;', '');
 
-function harness(key) {
+function harness(key, runEffects = false, corruptCache = false) {
     let value;
     let initialized = false;
     let index = 0;
     const refs = [];
+    const effects = [];
+    let effectIndex = 0;
     const calls = [];
+    const writes = [];
     let save = async () => {};
     const context = vm.createContext({
         Promise, console: { error() {} },
-        localStorage: { getItem: () => '{"1":true}', setItem() {} },
+        localStorage: { getItem: () => corruptCache ? '{broken' : '{"1":true}', setItem: (...args) => writes.push(args) },
         useState: init => {
             if (!initialized) { value = init(); initialized = true; }
             return [value, next => { value = typeof next === 'function' ? next(value) : next; }];
         },
         useRef: initial => refs[index++] ||= { current: initial },
-        useEffect: () => {},
+        useEffect: (fn, deps) => {
+            const i = effectIndex++;
+            if (runEffects && (!effects[i] || deps.some((value, j) => value !== effects[i][j]))) fn();
+            effects[i] = deps;
+        },
         useCallback: fn => fn,
         mirrorExclusions: async (...args) => { calls.push(args); await save(); },
     });
     vm.runInContext(source + '\nthis.hook = useLocalStorageState;', context);
     return {
-        render: () => { index = 0; return context.hook(key, {}); },
-        get value() { return JSON.parse(JSON.stringify(value)); }, calls,
+        render: () => { index = 0; effectIndex = 0; return context.hook(key, {}); },
+        get value() { return JSON.parse(JSON.stringify(value)); }, calls, writes,
         set save(fn) { save = fn; },
     };
 }
@@ -60,4 +67,29 @@ test('反映に失敗した除外変更は保存済みにせず、通常のロ�
     normal.render()[1]('time');
     assert.equal(normal.value, 'time');
     assert.equal(normal.calls.length, 0);
+});
+
+
+test('初回取り込みを操作後に再送せず、変更したIDだけを保存する', async () => {
+    const h = harness('activityExclusions', true);
+    const [, set] = h.render();
+    await Promise.resolve();
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.calls[0][2], true);
+    await set(prev => ({ ...prev, 2: true }));
+    h.render();
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.calls[1][2], false);
+    assert.deepEqual(JSON.parse(JSON.stringify(h.calls[1][3])), { 1: true });
+});
+
+
+test('除外キャッシュを読めないときは空の設定を取り込まず、上書きもしない', async () => {
+    const h = harness('activityExclusions', true, true);
+    const [, set] = h.render();
+    await Promise.resolve();
+    assert.equal(h.calls.length, 0);
+    await assert.rejects(set({ 2: true }));
+    assert.equal(h.calls.length, 0);
+    assert.equal(h.writes.length, 0);
 });

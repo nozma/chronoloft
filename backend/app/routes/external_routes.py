@@ -20,7 +20,7 @@ from ..models import (Activity, ActivityGroup, ActivityUnitType, ExternalActivit
 from ..transactions import sqlite_transaction as external_transaction
 from .activity_routes import apply_activity_fields, has_active_stopwatch, new_activity_item, valid_reading
 from .record_routes import apply_record_fields
-from .settings_routes import valid as valid_local_setting
+from .settings_routes import normalize_exclusions, valid as valid_local_setting
 from .stopwatch_routes import (_lock, database_errors, managed_main_device_ids, managed_main_session, managed_start_values,
                                operate_session, serialize, start_session)
 
@@ -70,7 +70,8 @@ def visible_activity_ids():
         LocalSetting.key.in_(('groupExclusions', 'activityExclusions')))}
     if len(settings) != 2 or not all(valid_local_setting(key, value) for key, value in settings.items()):
         return set()
-    groups, activities = settings['groupExclusions'], settings['activityExclusions']
+    groups = normalize_exclusions(settings['groupExclusions'])
+    activities = normalize_exclusions(settings['activityExclusions'])
     return {item.id for item in db.session.query(Activity.id, Activity.group_id)
             if not activities.get(str(item.id))
             and not groups.get(str(item.group_id))}
@@ -79,7 +80,7 @@ def visible_activity_ids():
 def excluded_group_ids():
     groups = db.session.get(LocalSetting, 'groupExclusions')
     if groups and valid_local_setting('groupExclusions', groups.value):
-        return {key for key, value in groups.value.items() if value}
+        return {key for key, value in normalize_exclusions(groups.value).items() if value}
     return {str(item.id) for item in ActivityGroup.query}
 
 
@@ -626,7 +627,8 @@ def edit_external_record(record_id):
 
 
 def record_delete_impact(record):
-    references = StopwatchSession.query.filter_by(record_id=record.id).count()
+    references = StopwatchSession.query.filter_by(record_id=record.id).filter(
+        StopwatchSession.activity_id.in_(visible_activity_ids())).count()
     return dict(item=current_record_details(record), linked_session_count=references, removes_from_totals=True)
 
 

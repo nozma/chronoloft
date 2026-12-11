@@ -141,3 +141,57 @@ class ExternalExclusionTests(DatabaseTestCase):
                 db.session.get(LocalSetting, 'groupExclusions').value = value
                 db.session.commit()
                 self.assertEqual(self.call('GET', '/activities').status_code, 503)
+
+    def test_initial_import_and_partial_edits_preserve_other_exclusions(self):
+        for key in ('groupExclusions', 'activityExclusions'):
+            with self.subTest(key=key):
+                # 空の別画面が先に起動していても、既存画面の除外を追加で取り込む。
+                self.client.post('/api/settings/local', json={key: {}})
+                self.client.post('/api/settings/local', json={key: {'01': True}})
+                response = self.client.patch('/api/settings/local/exclusions',
+                                             json={'key': key, 'changes': {'2': True}})
+                self.assertEqual(response.status_code, 200, response.json)
+                self.assertEqual(response.json['settings'][key], {'1': True, '2': True})
+                self.client.post('/api/settings/local', json={key: {}})
+                self.client.patch('/api/settings/local/exclusions', json={'key': key, 'changes': {'2': False}})
+                self.assertEqual(db.session.get(LocalSetting, key).value, {'1': True})
+                self.assertEqual(self.call('GET', '/activities').json['items'], [])
+                denied = self.client.patch('/api/settings/local/exclusions',
+                                          json={'key': key, 'changes': {'1': False}},
+                                          environ_overrides={'REMOTE_ADDR': '192.168.1.2'})
+                self.assertEqual(denied.status_code, 403)
+                self.assertEqual(self.call('GET', '/activities').json['items'], [])
+                self.client.patch('/api/settings/local', json={key: {}})
+
+    def test_legacy_id_alias_is_excluded_even_before_reimport(self):
+        for key in ('groupExclusions', 'activityExclusions'):
+            with self.subTest(key=key):
+                db.session.get(LocalSetting, key).value = {'01': True, '1': False}
+                db.session.commit()
+                self.assertEqual(self.call('GET', '/activities').json['items'], [])
+                self.assertEqual(self.call('GET', '/activities/1').status_code, 404)
+                if key == 'groupExclusions':
+                    self.assertEqual(self.call('GET', '/activity-groups').json['items'], [])
+                self.client.patch('/api/settings/local', json={key: {}})
+
+    def test_initial_import_does_not_clear_corrupt_saved_exclusions(self):
+        db.session.get(LocalSetting, 'activityExclusions').value = ['1']
+        db.session.commit()
+        response = self.client.post('/api/settings/local', json={'activityExclusions': {}})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.call('GET', '/activities').status_code, 503)
+
+    def test_record_preview_does_not_count_sessions_of_excluded_activities(self):
+        hidden = Activity(name='除外された計測元', group_id=1, unit=ActivityUnitType.MINUTES)
+        db.session.add(hidden)
+        db.session.commit()
+        session = self.call('POST', '/sessions', {'activity_id': hidden.id}).json['item']
+        finished = self.call('POST', '/sessions/' + session['id'] + '/finish',
+                             {'revision': session['revision']}).json['item']
+        record = db.session.get(Record, finished['record_id'])
+        record.activity_id = self.activity_id
+        db.session.get(LocalSetting, 'activityExclusions').value = {str(hidden.id): True}
+        db.session.commit()
+        preview = self.call('GET', f'/records/{record.id}/delete-preview')
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.json['linked_session_count'], 0)
