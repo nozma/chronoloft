@@ -211,3 +211,19 @@ class ExternalExclusionTests(DatabaseTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json['settings']['activityExclusions'], {'1': True, '2': True})
         self.assertEqual(self.call('GET', '/activities').json['items'], [])
+
+    def test_implicit_external_start_uses_only_visible_record_times(self):
+        hidden = Activity(name='除外対象', group=ActivityGroup(name='除外グループ'),
+                          unit=ActivityUnitType.MINUTES)
+        visible_end = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=1)
+        hidden_end = visible_end + dt.timedelta(hours=1)
+        db.session.add(hidden)
+        db.session.flush()
+        db.session.add_all([Record(activity_id=self.activity_id, value=1, created_at=visible_end),
+                            Record(activity_id=hidden.id, value=1, created_at=hidden_end)])
+        db.session.commit()
+        self.client.patch('/api/settings/local', json={'groupExclusions': {str(hidden.group_id): True}})
+        response = self.call('POST', '/sessions', {'activity_id': self.activity_id})
+        self.assertEqual(response.status_code, 201, response.json)
+        self.assertEqual(response.json['item']['started_at'],
+                         visible_end.replace(tzinfo=dt.timezone.utc).timestamp() * 1000)

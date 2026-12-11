@@ -21,7 +21,7 @@ from ..transactions import sqlite_transaction as external_transaction
 from .activity_routes import apply_activity_fields, has_active_stopwatch, new_activity_item, valid_reading
 from .record_routes import apply_record_fields
 from .settings_routes import normalize_exclusions, valid as valid_local_setting
-from .stopwatch_routes import (_lock, database_errors, managed_main_device_ids, managed_main_session, managed_start_values,
+from .stopwatch_routes import (_lock, database_errors, default_start_time, managed_main_device_ids, managed_main_session, managed_start_values,
                                operate_session, serialize, start_session)
 
 external_bp = Blueprint('external', __name__, url_prefix='/api/external/v1')
@@ -410,6 +410,8 @@ def start():
         if StopwatchSession.query.filter(StopwatchSession.device_id.in_(managed_main_device_ids()),
                 StopwatchSession.slot == 'main', StopwatchSession.status.in_(['running', 'confirming'])).first():
             return jsonify(error='desktop_stopwatch_already_running'), 409
+        if started is None:
+            started = default_start_time(activity_ids=visible_activity_ids())
         values, is_local = managed_start_values(session_id, item.id, started, text)
         # 入力ハッシュも共通処理のコミットで同時に保存する。
         db.session.add(ExternalSessionRequest(key=request_key, fingerprint=digest))

@@ -131,9 +131,12 @@ def milliseconds(value, *, allow_future=False):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value <= latest
 
 
-def default_start_time():
-    # FILLと同じく、アクティビティを絞らず保存済み記録の最新の終了時刻を見る。
-    latest_end = db.session.query(func.max(Record.created_at)).scalar()
+def default_start_time(*, activity_ids=None):
+    # 通常画面は全記録、外部APIは参照可能な記録の最新終了時刻を使う。
+    query = db.session.query(func.max(Record.created_at))
+    if activity_ids is not None:
+        query = query.filter(Record.activity_id.in_(activity_ids))
+    latest_end = query.scalar()
     now = time.time() * 1000
     if latest_end is None:
         return now
