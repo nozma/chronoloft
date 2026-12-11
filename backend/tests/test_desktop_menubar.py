@@ -19,6 +19,8 @@ class MenuBarTests(unittest.TestCase):
         self.addCleanup(self.app.extensions['lan_auth_db'].close)
         with self.app.app_context():
             db.create_all()
+            db.session.add_all([LocalSetting(key=key, value={})
+                                for key in ('groupExclusions', 'activityExclusions')])
             group = ActivityGroup(name='読書', icon_name='MenuBookIcon', icon_color='#123456')
             activity = Activity(name='本', group=group, unit=ActivityUnitType.MINUTES)
             db.session.add(activity)

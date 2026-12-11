@@ -173,3 +173,15 @@ export function subscribeSettings(listener) {
         }
     };
 }
+
+
+let exclusionQueue = Promise.resolve();
+export function mirrorExclusions(key, value, initial = false) {
+    // 他端末の保存や画面の設定値には触れず、起動端末の除外判定だけを渡す。
+    const operation = exclusionQueue.catch(() => {}).then(async () => {
+        await loadSettings();
+        if (snapshot.local) await request('/api/settings/local', initial ? 'POST' : 'PATCH', { [key]: value });
+    });
+    exclusionQueue = operation;
+    return operation;
+}

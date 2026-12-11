@@ -179,6 +179,9 @@ class SchedulerTests(DatabaseTestCase):
             first = open_app()
             with first.app_context():
                 db.create_all()
+                from app.models import LocalSetting
+                db.session.add_all([LocalSetting(key=key, value={})
+                                    for key in ('groupExclusions', 'activityExclusions')])
                 item = Activity(name='保存試験', group=ActivityGroup(name='試験'), unit=ActivityUnitType.MINUTES)
                 db.session.add(item)
                 db.session.commit()

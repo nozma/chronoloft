@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const source = readFileSync(new URL('../useLocalStorageState.js', import.meta.url), 'utf8')
+    .replace(/^import .*;\n/gm, '').replace('export default useLocalStorageState;', '');
+
+function harness(key) {
+    let value;
+    let initialized = false;
+    let index = 0;
+    const refs = [];
+    const calls = [];
+    let save = async () => {};
+    const context = vm.createContext({
+        Promise, console: { error() {} },
+        localStorage: { getItem: () => '{"1":true}', setItem() {} },
+        useState: init => {
+            if (!initialized) { value = init(); initialized = true; }
+            return [value, next => { value = typeof next === 'function' ? next(value) : next; }];
+        },
+        useRef: initial => refs[index++] ||= { current: initial },
+        useEffect: () => {},
+        useCallback: fn => fn,
+        mirrorExclusions: async (...args) => { calls.push(args); await save(); },
+    });
+    vm.runInContext(source + '\nthis.hook = useLocalStorageState;', context);
+    return {
+        render: () => { index = 0; return context.hook(key, {}); },
+        get value() { return JSON.parse(JSON.stringify(value)); }, calls,
+        set save(fn) { save = fn; },
+    };
+}
+
+test('起動端末へ反映してから画面の集計除外を更新し、連続操作を順に保存する', async () => {
+    const h = harness('activityExclusions');
+    const [, set] = h.render();
+    let release;
+    h.save = () => new Promise(resolve => { release = resolve; });
+    const first = set(prev => ({ ...prev, 2: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(h.value, { 1: true });
+    release();
+    await first;
+    assert.deepEqual(h.value, { 1: true, 2: true });
+    h.save = async () => {};
+    await Promise.all([set(prev => ({ ...prev, 3: true })), set(prev => ({ ...prev, 4: true }))]);
+    assert.deepEqual(h.value, { 1: true, 2: true, 3: true, 4: true });
+});
+
+test('反映に失敗した除外変更は保存済みにせず、通常のローカル保存には通信を加えない', async () => {
+    const h = harness('groupExclusions');
+    const [, set] = h.render();
+    h.save = async () => { throw new Error('offline'); };
+    await assert.rejects(set({ 2: true }));
+    assert.deepEqual(h.value, { 1: true });
+    const normal = harness('chart.mode');
+    normal.render()[1]('time');
+    assert.equal(normal.value, 'time');
+    assert.equal(normal.calls.length, 0);
+});

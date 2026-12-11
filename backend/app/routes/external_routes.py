@@ -16,10 +16,11 @@ from sqlalchemy.orm import joinedload
 from .. import db
 from ..models import (Activity, ActivityGroup, ActivityUnitType, ExternalActivityRequest,
                       ExternalRecordRequest, ExternalRecordRevision, ExternalSessionRequest,
-                      Record, StopwatchSession)
+                      Record, StopwatchSession, LocalSetting)
 from ..transactions import sqlite_transaction as external_transaction
 from .activity_routes import apply_activity_fields, has_active_stopwatch, new_activity_item, valid_reading
 from .record_routes import apply_record_fields
+from .settings_routes import valid as valid_local_setting
 from .stopwatch_routes import (_lock, database_errors, managed_main_device_ids, managed_main_session, managed_start_values,
                                operate_session, serialize, start_session)
 
@@ -57,6 +58,43 @@ def authenticate():
     supplied = request.headers.get('Authorization', '')
     if not secrets.compare_digest(supplied.encode(), ('Bearer ' + token).encode()):
         return jsonify(error='unauthorized'), 401
+    settings = {row.key: row.value for row in LocalSetting.query.filter(
+        LocalSetting.key.in_(('groupExclusions', 'activityExclusions')))}
+    if len(settings) != 2 or not all(valid_local_setting(key, value) for key, value in settings.items()):
+        return jsonify(error='exclusion_settings_unavailable'), 503
+
+
+def visible_activity_ids():
+    # 起動端末の設定だけを使い、取り込み前や破損時は公開しない。
+    settings = {row.key: row.value for row in LocalSetting.query.filter(
+        LocalSetting.key.in_(('groupExclusions', 'activityExclusions')))}
+    if len(settings) != 2 or not all(valid_local_setting(key, value) for key, value in settings.items()):
+        return set()
+    groups, activities = settings['groupExclusions'], settings['activityExclusions']
+    return {item.id for item in db.session.query(Activity.id, Activity.group_id)
+            if not activities.get(str(item.id))
+            and not groups.get(str(item.group_id))}
+
+
+def excluded_group_ids():
+    groups = db.session.get(LocalSetting, 'groupExclusions')
+    if groups and valid_local_setting('groupExclusions', groups.value):
+        return {key for key, value in groups.value.items() if value}
+    return {str(item.id) for item in ActivityGroup.query}
+
+
+def visible(item):
+    return item is not None and item.id in visible_activity_ids()
+
+
+def visible_session(item, allowed_ids=None):
+    if allowed_ids is None:
+        allowed_ids = visible_activity_ids()
+    if item is None or item.activity_id not in allowed_ids:
+        return False
+    # 記録の移動後も、計測経由で除外記録のIDを公開しない。
+    record = db.session.get(Record, item.record_id) if item.record_id else None
+    return record is None or record.activity_id in allowed_ids
 
 
 @external_bp.errorhandler(InvalidInput)
@@ -103,7 +141,7 @@ def activity(data):
     if not valid_db_id(value):
         raise InvalidInput('activity_id_required')
     item = db.session.get(Activity, value)
-    if not item or not item.is_active or item.unit is None:
+    if not visible(item) or not item.is_active or item.unit is None:
         raise InvalidInput('activity_unavailable')
     return item
 
@@ -145,7 +183,8 @@ def activity_fields(data):
         raise InvalidInput('invalid_activity_reading')
     if 'group_id' in fields:
         group_id = fields['group_id']
-        if not valid_db_id(group_id) or not db.session.get(ActivityGroup, group_id):
+        if (not valid_db_id(group_id) or not db.session.get(ActivityGroup, group_id)
+                or str(group_id) in excluded_group_ids()):
             raise InvalidInput('activity_group_not_found')
     if 'unit' in fields:
         try:
@@ -171,7 +210,8 @@ def activity_details(item):
 
 
 def load_activity(activity_id):
-    return db.session.get(Activity, activity_id) if valid_db_id(activity_id) else None
+    item = db.session.get(Activity, activity_id) if valid_db_id(activity_id) else None
+    return item if visible(item) else None
 
 
 def delete_impact(item):
@@ -213,7 +253,8 @@ def search():
     activities = Activity.query.order_by(Activity.id)
     if include_inactive == '0':
         activities = activities.filter_by(is_active=True)
-    items = [item for item in activities if any(query in normalize(v) for v in (item.name, item.reading))]
+    allowed_ids = visible_activity_ids()
+    items = [item for item in activities if item.id in allowed_ids and any(query in normalize(v) for v in (item.name, item.reading))]
     if include_inactive == '1':
         return jsonify(items=[dict(activity_summary(item), is_active=item.is_active) for item in items])
     return jsonify(items=[activity_summary(item) for item in items])
@@ -222,8 +263,10 @@ def search():
 @external_bp.get('/activity-groups')
 @database_errors
 def activity_groups():
+    excluded = excluded_group_ids()
     return jsonify(items=[dict(id=group.id, name=group.name)
-                          for group in ActivityGroup.query.order_by(ActivityGroup.position, ActivityGroup.id)])
+                          for group in ActivityGroup.query.order_by(ActivityGroup.position, ActivityGroup.id)
+                          if str(group.id) not in excluded])
 
 
 @external_bp.get('/activities/<int:activity_id>')
@@ -256,6 +299,8 @@ def create_external_activity():
         item = new_activity_item(fields, fields['unit'])
         db.session.add(item)
         db.session.flush()
+        if not visible(item):
+            raise InvalidInput('activity_unavailable')
         db.session.add(ExternalActivityRequest(key=request_key, fingerprint=digest,
                                                 activity_id=item.id, activity_created_at=item.created_at))
         result = activity_details(item)
@@ -331,8 +376,9 @@ def active():
     with _lock:
         items = StopwatchSession.query.filter(StopwatchSession.status.in_(['running', 'confirming'])).all()
         managed_ids = managed_main_device_ids()
+        allowed_ids = visible_activity_ids()
         return jsonify(items=[dict(serialize(a), externally_managed=a.slot == 'main' and a.device_id in managed_ids)
-                              for a in items],
+                              for a in items if visible_session(a, allowed_ids)],
                        server_now=time.time() * 1000)
 
 
@@ -346,6 +392,8 @@ def start():
     with _lock, external_transaction(write=True):
         existing = db.session.get(StopwatchSession, session_id)
         if existing:
+            if not visible_session(existing):
+                return jsonify(error='session_not_found'), 404
             previous = db.session.get(ExternalSessionRequest, request_key)
             if not previous or previous.fingerprint != digest:
                 return jsonify(error='idempotency_conflict'), 409
@@ -376,7 +424,7 @@ def finish(session_id):
     ended = timestamp(data['ended_at']) if 'ended_at' in data else None
     with _lock, external_transaction(write=True):
         item = db.session.get(StopwatchSession, session_id)
-        if not item:
+        if not visible_session(item):
             return jsonify(error='session_not_found'), 404
         if not managed_main_session(item):
             return jsonify(error='external_session_required'), 403
@@ -410,7 +458,7 @@ def record_start(end, value):
 def repeat_record(previous, digest):
     if previous.fingerprint != digest:
         return jsonify(error='idempotency_conflict'), 409
-    if previous.record_id == 0 or db.session.get(Record, previous.record_id) is None:
+    if previous.record_id == 0 or load_record(previous.record_id) is None:
         return jsonify(error='created_record_deleted'), 410
     return jsonify(id=previous.record_id)
 
@@ -442,7 +490,8 @@ def create_record():
 
 
 def load_record(record_id):
-    return db.session.get(Record, record_id) if valid_db_id(record_id) else None
+    item = db.session.get(Record, record_id) if valid_db_id(record_id) else None
+    return item if item and item.activity_id in visible_activity_ids() else None
 
 
 def record_details(record, generation):
@@ -493,6 +542,7 @@ def list_external_records():
     query = db.session.query(Record, ExternalRecordRevision.revision).outerjoin(
         ExternalRecordRevision, ExternalRecordRevision.record_id == Record.id
     ).options(joinedload(Record.activity).joinedload(Activity.group))
+    query = query.filter(Record.activity_id.in_(visible_activity_ids()))
     if activity_id is not None:
         query = query.filter(Record.activity_id == activity_id)
     lower = utc_timestamp(request.args['from']) if 'from' in request.args else None
@@ -523,7 +573,7 @@ def record_edits(record, data):
     unit = record.activity.unit if record.activity else None
     if 'activity_id' in data:
         target_id = data['activity_id']
-        target = db.session.get(Activity, target_id) if valid_db_id(target_id) else None
+        target = load_activity(target_id)
         if target is None or unit is None or target.unit != unit:
             raise InvalidInput('compatible_activity_required')
         fields['activity_id'] = target.id

@@ -50,6 +50,10 @@ def install_local_settings(app):
 
 
 def valid(key, value):
+    if key in ('groupExclusions', 'activityExclusions'):
+        return isinstance(value, dict) and all(isinstance(k, str) and k.isascii() and k.isdecimal() and len(k) <= 19
+                                               and 0 < int(k) <= 9223372036854775807
+                                               and type(v) is bool for k, v in value.items())
     if key in ('autoFilterOnSelect', 'discordEnabled', 'showDockIcon', 'mergeConsecutiveRecords'):
         return type(value) is bool
     if key == 'deviceName':

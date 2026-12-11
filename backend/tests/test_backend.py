@@ -10,7 +10,7 @@ from flask import Flask
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import create_app, db
-from app.models import Activity, ActivityGroup, ActivityUnitType, Record, Tag
+from app.models import Activity, ActivityGroup, ActivityUnitType, Record, Tag, LocalSetting
 from app import discord_presence_manager as rpc_module
 from app.routes import discord_routes
 
@@ -35,6 +35,9 @@ class DatabaseTestCase(unittest.TestCase):
         self.addCleanup(self.cleanup_database)
         self.assertEqual(db.engine.url.database, ':memory:')
         db.create_all()
+        db.session.add_all([LocalSetting(key=key, value={})
+                            for key in ('groupExclusions', 'activityExclusions')])
+        db.session.commit()
         self.client = self.app.test_client()
         group = ActivityGroup(name='学習', client_id='123456789')
         tag = Tag(name='本', color='#123456')
