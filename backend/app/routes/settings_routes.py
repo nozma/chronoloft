@@ -72,9 +72,9 @@ def install_local_settings(app):
         with _lock, sqlite_transaction(write=True):
             key = data['key']
             previous = db.session.get(LocalSetting, key)
-            if previous and not valid(key, previous.value):
+            if previous is None or not valid(key, previous.value):
                 return jsonify(error='exclusion_settings_unavailable'), 503
-            value = normalize_exclusions(previous.value) if previous else {}
+            value = normalize_exclusions(previous.value)
             # 画面の古い全件スナップショットではなく、操作したIDだけを反映する。
             for item, excluded in normalize_exclusions(data['changes']).items():
                 if excluded:

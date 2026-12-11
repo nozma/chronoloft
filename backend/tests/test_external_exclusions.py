@@ -195,3 +195,19 @@ class ExternalExclusionTests(DatabaseTestCase):
         preview = self.call('GET', f'/records/{record.id}/delete-preview')
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.json['linked_session_count'], 0)
+
+    def test_partial_update_cannot_initialize_missing_exclusions(self):
+        db.session.delete(db.session.get(LocalSetting, 'activityExclusions'))
+        db.session.commit()
+        response = self.client.patch('/api/settings/local/exclusions',
+                                     json={'key': 'activityExclusions', 'changes': {'2': True}})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.call('GET', '/activities').status_code, 503)
+        self.assertIsNone(db.session.get(LocalSetting, 'activityExclusions'))
+        imported = self.client.post('/api/settings/local', json={'activityExclusions': {'1': True}})
+        self.assertEqual(imported.status_code, 200)
+        response = self.client.patch('/api/settings/local/exclusions',
+                                     json={'key': 'activityExclusions', 'changes': {'2': True}})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json['settings']['activityExclusions'], {'1': True, '2': True})
+        self.assertEqual(self.call('GET', '/activities').json['items'], [])

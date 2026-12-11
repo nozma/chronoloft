@@ -250,3 +250,17 @@ test('別画面の古い除外一覧から操作しても、操作しない項�
     await app.mirrorExclusions('activityExclusions', { 3: true }, true);
     assert.deepEqual(server.activityExclusions, { 1: true, 3: true });
 });
+
+test('初回取り込みに失敗した後の変更でも、元からの除外をすべて取り込む', async () => {
+    const server = {};
+    const app = client(server);
+    await app.loadSettings();
+    app.intercept((path, options) => {
+        if (path === '/api/settings/local' && options.method === 'POST') throw new Error('offline');
+    });
+    await assert.rejects(app.mirrorExclusions('activityExclusions', { 1: true, 2: true }, true));
+    assert.equal(server.activityExclusions, undefined);
+    app.intercept(null);
+    await app.mirrorExclusions('activityExclusions', { 1: true, 2: true, 3: true }, false, { 1: true, 2: true });
+    assert.deepEqual(server.activityExclusions, { 1: true, 2: true, 3: true });
+});
