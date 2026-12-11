@@ -292,7 +292,8 @@ def create_external_activity():
             if previous.fingerprint != digest:
                 return jsonify(error='idempotency_conflict'), 409
             item = load_activity(previous.activity_id)
-            if not item or item.created_at != previous.activity_created_at:
+            if (not item or item.created_at != previous.activity_created_at
+                    or str(data['group_id']) in excluded_group_ids()):
                 return jsonify(error='created_activity_deleted'), 409
             return jsonify(item=activity_details(item))
 
@@ -458,10 +459,11 @@ def record_start(end, value):
         raise InvalidInput('invalid_value') from None
 
 
-def repeat_record(previous, digest):
+def repeat_record(previous, digest, original_activity_id):
     if previous.fingerprint != digest:
         return jsonify(error='idempotency_conflict'), 409
-    if previous.record_id == 0 or load_record(previous.record_id) is None:
+    if (previous.record_id == 0 or load_activity(original_activity_id) is None
+            or load_record(previous.record_id) is None):
         return jsonify(error='created_record_deleted'), 410
     return jsonify(id=previous.record_id)
 
@@ -475,7 +477,7 @@ def create_record():
     with _lock, external_transaction(write=True):
         previous = db.session.get(ExternalRecordRequest, request_key)
         if previous:
-            return repeat_record(previous, digest)
+            return repeat_record(previous, digest, data.get('activity_id'))
         item = activity(data)
         value = record_value(data.get('value'))
         text = memo(data)

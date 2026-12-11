@@ -227,3 +227,25 @@ class ExternalExclusionTests(DatabaseTestCase):
         self.assertEqual(response.status_code, 201, response.json)
         self.assertEqual(response.json['item']['started_at'],
                          visible_end.replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
+
+    def test_retries_do_not_link_excluded_original_targets_to_visible_destinations(self):
+        original = db.session.get(Activity, self.activity_id)
+        other = ActivityGroup(name='移動先')
+        target = Activity(name='移動先項目', group=other, unit=ActivityUnitType.MINUTES)
+        db.session.add(target)
+        db.session.commit()
+        create = {'name': '移動する項目', 'group_id': original.group_id, 'unit': 'minutes'}
+        record = {'activity_id': original.id, 'value': 1}
+        created_id = self.call('POST', '/activities', create).json['item']['id']
+        record_id = self.call('POST', '/records', record).json['id']
+        db.session.get(Activity, created_id).group_id = other.id
+        db.session.get(Record, record_id).activity_id = target.id
+        db.session.commit()
+        self.exclude(group=True)
+        self.assertEqual(self.call('GET', f'/activities/{created_id}').status_code, 200)
+        self.assertEqual(self.call('GET', f'/records/{record_id}').status_code, 200)
+        self.assertEqual(self.call('POST', '/activities', create).status_code, 409)
+        self.assertEqual(self.call('POST', '/records', record).status_code, 410)
+        self.exclude(group=True, enabled=False)
+        self.assertEqual(self.call('POST', '/activities', create).json['item']['id'], created_id)
+        self.assertEqual(self.call('POST', '/records', record).json['id'], record_id)
