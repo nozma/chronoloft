@@ -41,6 +41,11 @@ class ExternalApiTests(DatabaseTestCase):
             retried = self.start()
             self.assertEqual(retried.status_code, 200)
             self.assertEqual(retried.json['item']['started_at'], item['started_at'])
+            for _ in range(2):
+                finished = self.post(f"/sessions/{item['id']}/finish", dict(revision=item['revision']))
+                self.assertEqual(finished.json['item']['status'], 'completed')
+                self.assertIsNone(finished.json['item']['record_id'])
+            self.assertEqual(Record.query.one().value, 5)
 
     def test_disabled_and_authentication(self):
         url = '/api/external/v1/activities'
@@ -135,8 +140,11 @@ class ExternalApiTests(DatabaseTestCase):
             with self.subTest(value=value):
                 self.assertEqual(self.start(started_at=value).status_code, 400)
         item = self.start(started_at='2026-01-01T10:00:00Z').json['item']
-        self.assertEqual(self.post('/sessions/' + item['id'] + '/finish', {
-            'revision': 1, 'ended_at': '2026-01-01T09:00:00Z'}).status_code, 400)
+        result = self.post('/sessions/' + item['id'] + '/finish', {
+            'revision': 1, 'ended_at': '2026-01-01T09:00:00Z'})
+        self.assertEqual(result.status_code, 200)
+        self.assertIsNone(result.json['item']['record_id'])
+        self.assertEqual(Record.query.count(), 0)
 
     def test_direct_record_idempotency_and_validation(self):
         data = dict(activity_id=self.activity_id, value=30, created_at='2026-01-01T10:00:00+09:00', memo='本')
@@ -147,7 +155,7 @@ class ExternalApiTests(DatabaseTestCase):
         self.assertEqual(Record.query.count(), 1)
         self.assertEqual(ExternalRecordRequest.query.count(), 1)
         self.assertEqual(db.session.get(Record, response.json['id']).created_at, dt.datetime(2026, 1, 1, 1))
-        for value in (True, -1, '30', None, float('inf'), 1e100, 10**400):
+        for value in (True, 0, -1, '30', None, float('inf'), 1e100, 10**400):
             self.assertEqual(self.post('/records', {**data, 'value': value}, key='invalid').status_code, 400)
 
     def test_count_records_and_inactive_activity(self):

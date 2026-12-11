@@ -61,8 +61,6 @@ def execute_schedule(schedule, now):
             return 'session_already_ended'
         if item.status != 'running':
             return 'session_not_running'
-        if item.started_at > schedule.due_at:
-            return 'end_before_start'
         operate_session(item.id, 'complete', dict(revision=item.revision),
                         measured_end_ms=schedule.due_at, before_commit=done)
 

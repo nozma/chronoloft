@@ -182,7 +182,17 @@ def run_native_app(result_path, quit_action=None):
     app = backend_app.create_app({
         'TESTING': True, 'SQLALCHEMY_DATABASE_URI': 'sqlite:///:memory:',
     })
+    with app.app_context():
+        backend_app.db.create_all()
     app.add_url_rule('/health', view_func=lambda: 'ok')
+
+    # GUI試験のHTTP通信はこのMacのループバックだけで完結する。
+    run_server = app.run
+
+    def run_test_server(**kwargs):
+        # HTTPServerが起動前に行う名前の逆引きを、テスト用のホスト名に固定する。
+        with patch('socket.getfqdn', return_value='localhost'):
+            run_server(**{**kwargs, 'host': '127.0.0.1'})
     if quit_action:
         import datetime
         from backend.app.routes.stopwatch_routes import _lock
@@ -201,7 +211,6 @@ def run_native_app(result_path, quit_action=None):
 
         from backend.app.models import Activity, ActivityGroup, ActivityUnitType, LocalSetting, Record
         with app.app_context():
-            backend_app.db.create_all()
             group = ActivityGroup(name='テストグループ', icon_name='MenuBookIcon')
             activity = Activity(name='メニューバーテスト', unit=ActivityUnitType.MINUTES, group=group)
             backend_app.db.session.add(activity)
@@ -292,6 +301,8 @@ def run_native_app(result_path, quit_action=None):
         except BaseException:
             import traceback
             traceback.print_exc()
+            import faulthandler
+            faulthandler.dump_traceback()
             os._exit(1)
 
     def evaluate(view, script):
@@ -364,7 +375,8 @@ def run_native_app(result_path, quit_action=None):
         on_main_thread(post_click)
         wait_for(lambda: on_main_thread(lambda: controller.panel is not None and controller.popover.isShown()))
         panel = controller.panel
-        wait_for(lambda: evaluate(panel, "document.body.innerText.includes('最近のアクティビティ')"))
+        # 見出しの描画後も端末の初期同期が続くため、操作可能になるまで待つ。
+        wait_for(lambda: evaluate(panel, "Array.from(document.querySelectorAll('button')).some(b => b.textContent === 'メニューバーテスト' && !b.disabled)"))
         assert evaluate(panel, 'window.__chronoloftDesktopDeviceId') == controller.device_id
         assert not on_main_thread(window.native.isVisible), 'パネル表示でメイン画面が再表示されました'
         evaluate(panel, "document.querySelector('button[aria-label=\"アプリを開く\"]').click()")
@@ -456,6 +468,8 @@ def run_native_app(result_path, quit_action=None):
                 quit_view = window.native.contentView()
             evaluate(quit_view, "document.querySelector('button[aria-label=\"終了・保存\"]').click()")
             wait_for(lambda: evaluate(quit_view, "Boolean(document.querySelector('[role=dialog] input[role=combobox]'))"))
+            # 経過時間に依存せず、保存可能な15分の記録を作る。
+            evaluate(quit_view, """document.querySelector('[role=dialog] button[aria-label="終了時刻の15分前を開始時刻に設定"]').click()""")
             evaluate(quit_view, """(() => {
                 const input = document.querySelector('[role=dialog] input[role=combobox]');
                 Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '保存確認で入力');
@@ -500,6 +514,7 @@ def run_native_app(result_path, quit_action=None):
 
     threading.Thread(target=exercise_lifecycle, daemon=True).start()
     with patch.object(backend_app, 'create_app', return_value=app), \
+            patch.object(app, 'run', side_effect=run_test_server), \
             patch('flask_migrate.upgrade'), \
             patch.object(WebKit, 'WKWebsiteDataStore', IsolatedStore), \
             patch.object(webview, 'create_window', side_effect=create_window):

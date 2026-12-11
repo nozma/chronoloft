@@ -233,6 +233,7 @@ for (const { unit, field, invalid, message } of [
     { unit: 'count', field: 'Count', invalid: '-1', message: 'Enter a valid count.' },
     { unit: 'count', field: 'Recorded at', invalid: '', message: 'Invalid date and time.' },
     { unit: 'minutes', field: 'Start time', invalid: '', message: 'Invalid start or end time.' },
+    { unit: 'minutes', field: 'Start time', invalid: '2026-10-26T10:00', message: 'Duration must be greater than zero.' },
     { unit: 'minutes', field: 'Start time', invalid: '2026-10-26T12:00', message: 'Start time must not be later than end time.' },
 ]) {
     test(`記録入力の「${message}」はOKまで待ち、保存せず入力を保持する`, async () => {

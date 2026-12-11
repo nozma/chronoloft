@@ -79,7 +79,7 @@ def add_schedule():
                     return jsonify(error='session_not_found'), 404
                 if not managed_main_session(session):
                     return jsonify(error='external_session_required'), 403
-                if session.status != 'running' or due < session.started_at:
+                if session.status != 'running':
                     return jsonify(error='session_not_schedulable'), 409
                 target_id, target_created = session.activity_id, None
             else:
