@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../useLocalStorageState.js', import.meta.url), 'utf8')
     .replace(/^import .*;\n/gm, '').replace('export default useLocalStorageState;', '');
 
-function harness(key, runEffects = false, corruptCache = false) {
+function harness(key, runEffects = false, corruptCache = false, panel = false) {
     let value;
     let initialized = false;
     let index = 0;
@@ -17,7 +17,7 @@ function harness(key, runEffects = false, corruptCache = false) {
     const writes = [];
     let save = async () => {};
     const context = vm.createContext({
-        Promise, console: { error() {} },
+        Promise, isMenuBarPanel: () => panel, console: { error() {} },
         localStorage: { getItem: () => corruptCache ? '{broken' : '{"1":true}', setItem: (...args) => writes.push(args) },
         useState: init => {
             if (!initialized) { value = init(); initialized = true; }
@@ -92,4 +92,17 @@ test('除外キャッシュを読めないときは空の設定を取り込ま�
     await assert.rejects(set({ 2: true }));
     assert.equal(h.calls.length, 0);
     assert.equal(h.writes.length, 0);
+});
+
+
+test('メニューバーパネルの初回表示と再表示は除外設定を書き戻さない', async () => {
+    for (const key of ['groupExclusions', 'activityExclusions']) {
+        const h = harness(key, true, false, true);
+        const [, refresh] = h.render();
+        await refresh({});
+        h.render();
+        assert.deepEqual(h.value, {});
+        assert.equal(h.calls.length, 0);
+        assert.equal(h.writes.length, 0);
+    }
 });

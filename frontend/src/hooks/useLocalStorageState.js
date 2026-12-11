@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { isMenuBarPanel } from '../utils/desktop';
 import { mirrorExclusions } from '../services/settings';
 
 /**
@@ -9,6 +10,8 @@ import { mirrorExclusions } from '../services/settings';
  */
 function useLocalStorageState(key, defaultValue) {
   const isExclusion = key === 'groupExclusions' || key === 'activityExclusions';
+  // パネルでの再読み込みは表示専用。除外設定の保存は通常画面で行う。
+  const panelExclusion = isExclusion && isMenuBarPanel();
   const readFailure = useRef(null);
   const [state, setState] = useState(() => {
     try {
@@ -26,7 +29,7 @@ function useLocalStorageState(key, defaultValue) {
   const saveQueue = useRef(Promise.resolve());
 
   useEffect(() => {
-    if (isExclusion && readFailure.current) return;
+    if (panelExclusion || (isExclusion && readFailure.current)) return;
     try {
       if (state === undefined) {
         localStorage.removeItem(key);
@@ -36,15 +39,15 @@ function useLocalStorageState(key, defaultValue) {
     } catch (error) {
       console.error(`Error setting localStorage key "${key}":`, error);
     }
-  }, [key, state, isExclusion]);
+  }, [key, state, isExclusion, panelExclusion]);
 
   useEffect(() => {
     // 初回の取り込みだけに限定し、操作後に古い除外を再追加しない。
-    if (isExclusion && !readFailure.current) {
+    if (isExclusion && !panelExclusion && !readFailure.current) {
       mirrorExclusions(key, stateRef.current, true)
         .catch(error => console.error('集計除外設定を反映できませんでした。', error));
     }
-  }, [key, isExclusion]);
+  }, [key, isExclusion, panelExclusion]);
 
   const setExclusion = useCallback((update) => {
     // 反映に失敗した変更を画面上だけで保存済みにしない。
@@ -60,7 +63,7 @@ function useLocalStorageState(key, defaultValue) {
     return operation;
   }, [key]);
 
-  return [state, isExclusion ? setExclusion : setState];
+  return [state, isExclusion && !panelExclusion ? setExclusion : setState];
 }
 
 export default useLocalStorageState;
