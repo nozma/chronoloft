@@ -48,14 +48,14 @@ def install_dot_integration(app):
         from .routes.stopwatch_routes import _lock
         directory = app.extensions.get('dot_directory')
         if directory is None:
-            return jsonify(error='Dot接続設定の保存先がありません。'), 503
+            return jsonify(error='外部AI連携の設定の保存先がありません。'), 503
         with _lock:
             try:
                 if request.method == 'PATCH':
                     data = request.get_json(silent=True)
                     if (not isinstance(data, dict) or set(data) != {'enabled'}
                             or type(data['enabled']) is not bool):
-                        return jsonify(error='Dot連携の設定値が不正です。'), 400
+                        return jsonify(error='外部AI連携の設定値が不正です。'), 400
                     if data['enabled']:
                         import os
                         write_private(directory, 'connection.json',
@@ -68,4 +68,4 @@ def install_dot_integration(app):
                 saved = permission(directory)
                 return jsonify(enabled=bool(saved and saved['enabled']))
             except (OSError, ValueError):
-                return jsonify(error='Dot接続設定を保存・読み込みできませんでした。アクセス権を確認してください。'), 503
+                return jsonify(error='外部AI連携の設定を保存・読み込みできませんでした。アクセス権を確認してください。'), 503

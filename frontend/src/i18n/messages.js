@@ -1,6 +1,6 @@
 export const messages = {
     "en": {
-        "Allow Dot integration on this Mac": "Allow Dot integration on this Mac",
+        "Allow external AI integration on this Mac": "Allow external AI integration on this Mac",
         "This activity is being timed and cannot be edited.": "This activity is being timed and cannot be edited.",
         "Could not save the activity. Check your input and try again.": "Could not save the activity. Check your input and try again.",
         "Reading": "Reading",
@@ -210,7 +210,7 @@ export const messages = {
         "{from}–{to} of {count}": "{from}–{to} of {count}"
     },
     "ja": {
-        "Allow Dot integration on this Mac": "このMacではDot連携を許可する",
+        "Allow external AI integration on this Mac": "このMacで外部AI連携を許可する",
         "This activity is being timed and cannot be edited.": "計測中のアクティビティは編集できません。",
         "Could not save the activity. Check your input and try again.": "アクティビティを保存できませんでした。入力内容を確認して、もう一度お試しください。",
         "Reading": "よみがな",
