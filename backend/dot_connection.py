@@ -19,7 +19,7 @@ def private_directory(directory, *, create=False):
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise ValueError('Dot接続設定の所有者とアクセス権を確認してください。')
+        raise ValueError('外部AI連携の設定の所有者とアクセス権を確認してください。')
 
 
 def read_private(directory, name, *, missing=None):
@@ -35,11 +35,11 @@ def read_private(directory, name, *, missing=None):
     with os.fdopen(descriptor, encoding='utf-8') as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError('Dot接続設定の所有者とアクセス権を確認してください。')
+            raise ValueError('外部AI連携の設定の所有者とアクセス権を確認してください。')
         try:
             return json.load(stream)
         except (ValueError, UnicodeError):
-            raise ValueError('Dot接続設定を読み込めませんでした。') from None
+            raise ValueError('外部AI連携の設定を読み込めませんでした。') from None
 
 
 def write_private(directory, name, data):
@@ -63,10 +63,10 @@ def permission(directory):
         return None
     if (not isinstance(data, dict) or type(data.get('enabled')) is not bool
             or not isinstance(data.get('token'), str)):
-        raise ValueError('Dot接続設定を読み込めませんでした。')
+        raise ValueError('外部AI連携の設定を読み込めませんでした。')
     token = data['token']
     if data['enabled'] and (len(token) < 32 or not token.isascii() or not token.isalnum()):
-        raise ValueError('Dot接続設定を読み込めませんでした。')
+        raise ValueError('外部AI連携の設定を読み込めませんでした。')
     return data
 
 
@@ -84,7 +84,7 @@ def local_app_connection():
     if allowed is None:
         return None
     if not allowed['enabled']:
-        raise ValueError('アプリの設定で「このMacではDot連携を許可する」をオンにしてください。')
+        raise ValueError('アプリの設定で「このMacで外部AI連携を許可する」をオンにしてください。')
     running = read_private(directory, 'connection.json')
     if (not isinstance(running, dict) or type(running.get('pid')) is not int or running['pid'] <= 0
             or type(running.get('port')) is not int or not 1 <= running['port'] <= 65535):

@@ -10,7 +10,7 @@ async function request(method = 'GET', enabled) {
         ...(method === 'PATCH' ? { body: JSON.stringify({ enabled }) } : {}),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'Dot連携の設定を取得できませんでした。');
+    if (!response.ok) throw new Error(data.error || '外部AI連携の設定を取得できませんでした。');
     return data;
 }
 
@@ -40,7 +40,7 @@ export default forwardRef(function DotSettings({ disabled }, ref) {
         },
     }));
     return <Stack spacing={1}>
-        <FormControlLabel label={t('Allow Dot integration on this Mac')}
+        <FormControlLabel label={t('Allow external AI integration on this Mac')}
             control={<Switch checked={enabled} disabled={disabled || saved === null}
                 onChange={event => { draft.current = { edited: true, dirty: true }; setEnabled(event.target.checked); }} />} />
         {error && <Alert severity="error">{error}</Alert>}
