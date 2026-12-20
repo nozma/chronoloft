@@ -1,6 +1,6 @@
-from flask import Blueprint, request, jsonify, current_app
+from flask import Blueprint, request, jsonify
 from ..models import ActivityGroup
-from .. import db
+from .. import db, internal_error
 from sqlalchemy.exc import SQLAlchemyError
 
 activity_group_bp = Blueprint('activity_group', __name__)
@@ -24,9 +24,8 @@ def get_activity_groups():
             })
         return jsonify(result), 200
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in get_activity_groups: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @activity_group_bp.route('/api/activity_groups', methods=['POST'])
 def add_activity_group():
@@ -49,9 +48,8 @@ def add_activity_group():
         db.session.commit()
         return jsonify({'message': 'Activity group created', 'id': new_group.id}), 201
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in get_activity_groups: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @activity_group_bp.route('/api/activity_groups/<int:group_id>', methods=['PUT'])
 def update_activity_group(group_id):
@@ -80,9 +78,8 @@ def update_activity_group(group_id):
         db.session.commit()
         return jsonify({'message': 'Activity group updated'}), 200
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in get_activity_groups: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @activity_group_bp.route('/api/activity_groups/<int:group_id>', methods=['DELETE'])
 def delete_activity_group(group_id):
@@ -98,6 +95,5 @@ def delete_activity_group(group_id):
         db.session.commit()
         return jsonify({'message': 'Activity group deleted'}), 200
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in get_activity_groups: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)

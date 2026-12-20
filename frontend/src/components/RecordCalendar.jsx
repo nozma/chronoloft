@@ -553,8 +553,8 @@ function RecordCalendar() {
             await updateRecord(recordToEdit.id, updatedRecord);
             onRecordUpdate();
             setRecordToEdit(null);
-        } catch (err) {
-            console.error('Failed to update record:', err);
+        } catch {
+            console.error('Failed to update record');
         }
     };
 
@@ -564,8 +564,8 @@ function RecordCalendar() {
             await deleteRecord(recordToEdit.id);
             onRecordUpdate();
             setRecordToEdit(null);
-        } catch (err) {
-            console.error('Failed to delete record:', err);
+        } catch {
+            console.error('Failed to delete record');
         }
     };
 
@@ -583,8 +583,8 @@ function RecordCalendar() {
                 created_at: newCreatedAt,
             });
             onRecordUpdate();
-        } catch (err) {
-            console.error('Failed to update record by drag:', err);
+        } catch {
+            console.error('Failed to update record by drag');
         }
     };
 
@@ -602,8 +602,8 @@ function RecordCalendar() {
                 created_at: newCreatedAt,
             });
             onRecordUpdate();
-        } catch (err) {
-            console.error('Failed to update record by resize:', err);
+        } catch {
+            console.error('Failed to update record by resize');
         }
     };
 
@@ -618,8 +618,8 @@ function RecordCalendar() {
             await createRecord(recordData);
             onRecordUpdate();
             setNewRecordSlot(null);
-        } catch (err) {
-            console.error('Failed to create record:', err);
+        } catch {
+            console.error('Failed to create record');
         }
     };
 

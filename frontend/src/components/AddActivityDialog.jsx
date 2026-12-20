@@ -37,7 +37,6 @@ function AddActivityDialog({ open, onClose, onSubmit, initialData, defaultGroupI
         // 変換中に閉じた場合も、再表示時には未確定入力の状態を引き継がない。
         setReadingComposing(false);
         if (initialData) {
-            console.log(initialData);
             setGroupId(initialData.group_id || '');
             setName(initialData.name || '');
             setReading(initialData.reading || '');
@@ -73,7 +72,6 @@ function AddActivityDialog({ open, onClose, onSubmit, initialData, defaultGroupI
             is_active: (isActive === 'true'),
             tag_ids: tagIds,
         });
-        console.log(tagIds);
         setName('');
         setGroupId('');
         setUnit('minutes');

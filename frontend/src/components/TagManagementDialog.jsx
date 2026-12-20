@@ -41,8 +41,8 @@ function TagManagementDialog({ open, onClose }) {
             setTags(updated);
             await refreshActivities();
             setNewTagName('');
-        } catch (err) {
-            console.error('Failed to create tag:', err);
+        } catch {
+            console.error('Failed to create tag');
         }
     };
 
@@ -63,8 +63,8 @@ function TagManagementDialog({ open, onClose }) {
             await refreshActivities();
             setEditTagId(null);
             setEditTagName('');
-        } catch (err) {
-            console.error('Failed to update tag:', err);
+        } catch {
+            console.error('Failed to update tag');
         }
     };
 
@@ -75,8 +75,8 @@ function TagManagementDialog({ open, onClose }) {
             const updated = await fetchTags();
             setTags(updated);
             await refreshActivities();
-        } catch (err) {
-            console.error('Failed to delete tag:', err);
+        } catch {
+            console.error('Failed to delete tag');
         }
     };
 

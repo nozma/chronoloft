@@ -42,8 +42,8 @@ export default function MenuBarPanel() {
             // パネルを開くたびに、アプリで変更したグループの除外設定を読み直す。
             try {
                 setGroupExclusions(JSON.parse(localStorage.getItem('groupExclusions') || '{}'));
-            } catch (error) {
-                console.error('Failed to refresh group exclusions:', error);
+            } catch {
+                console.error('Failed to refresh group exclusions');
             }
         };
         window.addEventListener('chronoloft:panel-opened', refresh);

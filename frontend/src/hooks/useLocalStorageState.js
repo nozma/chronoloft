@@ -32,7 +32,7 @@ function useLocalStorageState(key, defaultValue) {
       return isExclusion ? normalizeExclusionIds(value) : value;
     } catch (error) {
       if (isExclusion) readFailure.current = error;
-      console.error(`Error parsing localStorage key "${key}":`, error);
+      console.error('Error parsing localStorage');
       return defaultValue;
     }
   });
@@ -49,8 +49,8 @@ function useLocalStorageState(key, defaultValue) {
       } else {
         localStorage.setItem(key, JSON.stringify(state));
       }
-    } catch (error) {
-      console.error(`Error setting localStorage key "${key}":`, error);
+    } catch {
+      console.error('Error setting localStorage');
     }
   }, [key, state, isExclusion, panelExclusion]);
 
@@ -58,7 +58,7 @@ function useLocalStorageState(key, defaultValue) {
     // 初回の取り込みだけに限定し、操作後に古い除外を再追加しない。
     if (isExclusion && !panelExclusion && !readFailure.current) {
       mirrorExclusions(key, stateRef.current, true)
-        .catch(error => console.error('集計除外設定を反映できませんでした。', error));
+        .catch(() => console.error('集計除外設定を反映できませんでした。'));
     }
   }, [key, isExclusion, panelExclusion]);
 
@@ -72,7 +72,7 @@ function useLocalStorageState(key, defaultValue) {
       setState(next);
     });
     saveQueue.current = operation;
-    operation.catch(error => console.error('集計除外設定を反映できませんでした。', error));
+    operation.catch(() => console.error('集計除外設定を反映できませんでした。'));
     return operation;
   }, [key]);
 

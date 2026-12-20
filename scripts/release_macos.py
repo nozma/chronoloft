@@ -10,11 +10,13 @@ import platform
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import xml.etree.ElementTree as ET
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / 'scripts/release-macos.json'
@@ -122,7 +124,60 @@ def embed_sparkle(bundle, config):
     run(['/usr/bin/codesign', '--force', '--sign', '-', bundle])
 
 
+def validate_distribution_entry(name, content, *, symlink=False):
+    # 検出したパスやファイル名はエラー出力にも残さない。
+    path = Path(name)
+    if path.is_absolute() or (symlink and os.path.isabs(content)):
+        raise ValueError('配布物のファイル名またはリンク先に絶対パスが含まれています。')
+    if ('__pycache__' in path.parts or '__MACOSX' in path.parts
+            or path.suffix.lower() in {'.pyc', '.pyo', '.db', '.sqlite', '.sqlite3', '.log'}
+            or path.name in {'.DS_Store', '.env', 'permission.json', 'connection.json', 'test-env.sh'}
+            or path.name.startswith('.env.')):
+        raise ValueError('配布物にキャッシュまたはローカル専用ファイルが含まれています。')
+
+    # 依存ライブラリにはビルド元のパスもあるため、バイナリを含む全体ではこの環境の値を検査する。
+    for directory in (Path.home(), ROOT):
+        if directory.parent == directory:
+            continue
+        prefix = directory.as_posix() + '/'
+        if prefix in name or prefix.encode() in content or prefix.encode('utf-16-le') in content:
+            raise ValueError('配布物にビルド環境の絶対パスが含まれています。')
+    if ('migrations' in path.parts or path.suffix.lower() in {'.html', '.css', '.xml', '.svg', '.plist', '.map'}):
+        if re.search(rb'/(?:Users|home)/[^/\s]+/|[A-Za-z]:[\\/]+Users[\\/]', content):
+            raise ValueError('配布物に個人環境の絶対パスが含まれています。')
+
+
+def validate_bundle_privacy(bundle):
+    for path in bundle.rglob('*'):
+        name = path.relative_to(bundle).as_posix()
+        if path.is_symlink():
+            validate_distribution_entry(name, os.fsencode(path.readlink()), symlink=True)
+        elif path.is_file():
+            validate_distribution_entry(name, path.read_bytes())
+        else:
+            validate_distribution_entry(name, b'')
+
+
+def archive_bundle(bundle, archive):
+    # 実際の更新試験でも同じZIP形式を使い、拡張属性やACLを持ち込まない。
+    run(['/usr/bin/ditto', '-c', '-k', '--norsrc', '--noextattr', '--noacl', '--keepParent', bundle, archive])
+
+
+def validate_archive_privacy(archive):
+    try:
+        with zipfile.ZipFile(archive) as package:
+            validate_distribution_entry('', package.comment)
+            for entry in package.infolist():
+                validate_distribution_entry(entry.filename, package.read(entry),
+                                            symlink=stat.S_ISLNK(entry.external_attr >> 16))
+                if entry.extra or entry.comment:
+                    validate_distribution_entry('', entry.extra + entry.comment)
+    except zipfile.BadZipFile:
+        raise ValueError('配布用ZIPを検査できませんでした。') from None
+
+
 def validate_bundle(bundle, config):
+    validate_bundle_privacy(bundle)
     with (bundle / 'Contents/Info.plist').open('rb') as source:
         info = plistlib.load(source)
     expected = bundle_settings(config) | {'CFBundleIdentifier': config['bundle_id']}
@@ -158,6 +213,7 @@ def validate_minimum_macos(bundle, configured):
 
 
 def validate_appcast(path, archive, config, app_version):
+    validate_distribution_entry(path.name, path.read_bytes())
     items = ET.parse(path).getroot().findall('./channel/item')
     if len(items) != 1:
         raise ValueError('更新情報は今回のバージョン1件だけにしてください。')
@@ -211,7 +267,8 @@ def build_release(config, commit=None):
         staging = Path(temporary) / 'release'
         staging.mkdir()
         archive = staging / f'Chronoloft-{app_version}-macos-arm64.zip'
-        run(['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', bundle, archive])
+        archive_bundle(bundle, archive)
+        validate_archive_privacy(archive)
         run([sparkle_directory(config) / 'bin/generate_appcast', '--account', config['keychain_account'],
              '--maximum-deltas', '0', '--maximum-versions', '1', '--download-url-prefix',
              f"https://github.com/{config['repository']}/releases/download/v{app_version}/", staging])
@@ -243,7 +300,10 @@ def load_release(output, config):
         raise ValueError('配布ファイルの一覧が不正です。')
     if any(digest(output / name) != checksum for name, checksum in manifest['files'].items()):
         raise ValueError('生成済みの配布物が変更されています。')
-    validate_appcast(output / 'appcast.xml', output / f'Chronoloft-{version()}-macos-arm64.zip', config, version())
+    # --resume でもビルド時と同じ検査を通し、過去の生成物の持ち込みを防ぐ。
+    archive = output / f'Chronoloft-{version()}-macos-arm64.zip'
+    validate_archive_privacy(archive)
+    validate_appcast(output / 'appcast.xml', archive, config, version())
     return manifest
 
 

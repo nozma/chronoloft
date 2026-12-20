@@ -1,6 +1,6 @@
 from flask import Blueprint, request, jsonify, current_app
 from ..models import StopwatchSession, Activity, ActivityUnitType, Record, Tag
-from .. import db
+from .. import db, internal_error
 from ..transactions import sqlite_transaction
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.exc import SQLAlchemyError 
@@ -75,7 +75,7 @@ def get_activities():
         return jsonify(result), 200
     except SQLAlchemyError as e:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @activity_bp.route('/api/activities', methods=['POST'])
 def add_activity():
@@ -101,9 +101,8 @@ def add_activity():
         db.session.commit()
         return jsonify({'message': 'Activity created', 'id': new_activity.id}), 201
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in add_activity: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @activity_bp.route('/api/activities/<int:activity_id>', methods=['PUT'])
 def update_activity(activity_id):
@@ -128,9 +127,8 @@ def update_activity(activity_id):
             db.session.commit()
             return jsonify({'message': 'Activity updated'})
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in update_activity: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @activity_bp.route('/api/activities/<int:activity_id>', methods=['DELETE'])
 def delete_activity(activity_id):
@@ -144,8 +142,8 @@ def delete_activity(activity_id):
             db.session.delete(activity)
             db.session.commit()
             return jsonify({'message': 'Activity deleted'}), 200
-    except IntegrityError as e:
-        current_app.logger.error("Error in add_activity: %s", e, exc_info=True)
+    except IntegrityError:
+        current_app.logger.error("Cannot delete activity: associated records exist.")
         db.session.rollback()
         # 外部キー制約により削除できない場合のエラーメッセージを返す
         return jsonify({'error': 'Cannot delete activity: associated records exist.'}), 400
@@ -171,4 +169,4 @@ def set_activity_tags(activity_id):
             return jsonify({'message': 'Tags updated successfully'}), 200
     except SQLAlchemyError as e:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500    
+        return internal_error(e)

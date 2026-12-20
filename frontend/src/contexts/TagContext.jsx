@@ -9,7 +9,7 @@ export function TagProvider({ children }) {
   useEffect(() => {
     fetchTags()
       .then(data => setTags(data))
-      .catch(err => console.error("Failed to fetch tags:", err));
+      .catch(() => console.error("Failed to fetch tags"));
   }, []);
 
   return (

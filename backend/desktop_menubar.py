@@ -204,7 +204,7 @@ def install_menubar(window, app_provider):
                     state = read_desktop_state(app_provider(), self.device_id)
                     AppHelper.callAfter(self.apply_state, state)
                 except Exception:
-                    logger.exception('メニューバーの状態を取得できませんでした')
+                    logger.error('メニューバーの状態を取得できませんでした')
                 finally:
                     AppHelper.callAfter(self.finish_poll)
             threading.Thread(target=fetch, daemon=True).start()

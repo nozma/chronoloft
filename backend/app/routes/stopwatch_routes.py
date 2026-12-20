@@ -113,7 +113,7 @@ def database_errors(function):
             return function(*args, **kwargs)
         except SQLAlchemyError:
             db.session.rollback()
-            current_app.logger.exception('計測データの更新に失敗しました')
+            current_app.logger.error('計測データの更新に失敗しました')
             return jsonify(error='計測データを保存できませんでした。接続を確認して再試行してください。'), 500
     return protected
 
@@ -204,7 +204,7 @@ def _sync_discord(item):
             asset_key=activity.asset_key, session_id=item.id, start_time=item.started_at / 1000))
         return response.get_json().get('error') if status >= 400 else None
     except Exception:
-        current_app.logger.exception('Discord連携の更新に失敗しました')
+        current_app.logger.error('Discord連携の更新に失敗しました')
         return 'Discord連携の更新に失敗しました。計測は保存されています。'
 
 

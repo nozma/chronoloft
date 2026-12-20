@@ -2,7 +2,7 @@ import os
 import secrets
 import sys
 import logging
-from flask import Flask, jsonify
+from flask import Flask, current_app, has_request_context, jsonify, request
 from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
 from sqlalchemy import MetaData
@@ -20,6 +20,14 @@ naming_convention = {
 }
 metadata = MetaData(naming_convention=naming_convention)
 db = SQLAlchemy(metadata=metadata)
+
+
+def internal_error(error):
+    # 例外本文・SQL引数・トレースには記録内容やローカルパスが含まれ得る。
+    endpoint = request.endpoint if has_request_context() else None
+    current_app.logger.error("Internal error in %s (%s)", endpoint, type(error).__name__)
+    return jsonify({"error": "An internal error occurred."}), 500
+
 
 # ====================================
 # OS推奨ディレクトリにDBを配置
@@ -45,6 +53,8 @@ def create_app(test_config=None):
         level=logging.INFO,
         format='%(asctime)s [%(levelname)s] %(message)s'
     )
+    # 開発サーバーのアクセスログには検索語、端末ID、接続元アドレスが含まれる。
+    logging.getLogger('werkzeug').setLevel(logging.WARNING)
 
     # PyInstaller でバンドルした際、_MEIPASS にフロントエンドのdistなどが入る
     if hasattr(sys, '_MEIPASS'):
@@ -75,6 +85,7 @@ def create_app(test_config=None):
     app.config.from_mapping(
         SECRET_KEY=secrets.token_hex(16),
         SQLALCHEMY_DATABASE_URI=database_uri,
+        SQLALCHEMY_ENGINE_OPTIONS={'hide_parameters': True},
         DISCORD_RPC_ENABLED=bool(getattr(sys, 'frozen', False)) or os.environ.get('CHRONOLOFT_DEV_DISCORD') == '1',
         EXTERNAL_API_TOKEN=os.environ.get('CHRONOLOFT_EXTERNAL_API_TOKEN', ''),
         SQLALCHEMY_TRACK_MODIFICATIONS=False
@@ -110,10 +121,7 @@ def create_app(test_config=None):
     install_local_settings(app)
 
     # エラーハンドラ
-    @app.errorhandler(Exception)
-    def handle_exception(e):
-        app.logger.error("Unhandled Exception: %s", str(e), exc_info=True)
-        return jsonify({"error": "An internal error occurred."}), 500
+    app.register_error_handler(Exception, internal_error)
 
     # ルート
     @app.route("/")

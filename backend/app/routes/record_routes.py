@@ -1,11 +1,11 @@
 import uuid
 
-from flask import Blueprint, request, jsonify, current_app
+from flask import Blueprint, request, jsonify
 from sqlalchemy import event
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import SQLAlchemyError
 from ..models import Activity, ExternalRecordRequest, ExternalRecordRevision, Record, StopwatchSession
-from .. import db
+from .. import db, internal_error
 from ..transactions import sqlite_transaction
 
 record_bp = Blueprint('record', __name__)
@@ -70,9 +70,8 @@ def get_records():
             })
         return jsonify(result), 200
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in get_records: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @record_bp.route('/api/records', methods=['POST'])
 def create_record():
@@ -99,9 +98,8 @@ def create_record():
             db.session.commit()
             return jsonify({'message': 'Record created', 'id': new_record.id}), 201
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in get_records: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @record_bp.route('/api/records/<int:record_id>', methods=['PUT'])
 def update_record(record_id):
@@ -124,9 +122,8 @@ def update_record(record_id):
             db.session.commit()
             return jsonify({'message': 'Record updated'}), 200
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in get_records: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @record_bp.route('/api/records/<int:record_id>', methods=['DELETE'])
 def delete_record(record_id):
@@ -139,6 +136,5 @@ def delete_record(record_id):
             db.session.commit()
             return jsonify({'message': 'Record deleted'}), 200
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in get_records: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)

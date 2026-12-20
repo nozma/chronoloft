@@ -39,7 +39,7 @@ export function GroupProvider({ children }) {
     useEffect(() => {
         fetchActivityGroups()
             .then(data => setGroups(data))
-            .catch(err => console.error("Failed to fetch groups:", err));
+            .catch(() => console.error("Failed to fetch groups"));
     }, []);
 
 

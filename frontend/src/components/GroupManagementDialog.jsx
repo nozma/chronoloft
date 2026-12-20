@@ -45,8 +45,8 @@ function GroupManagementDialog({ open, onClose }) {
             setNewClientId('');
             setNewIconName('');
             setNewIconColor('');
-        } catch (err) {
-            console.error('Failed to add group:', err);
+        } catch {
+            console.error('Failed to add group');
         }
     };
 
@@ -73,8 +73,8 @@ function GroupManagementDialog({ open, onClose }) {
             setEditClientId('');
             setEditIconName('');
             setEditIconColor('');
-        } catch (err) {
-            console.error('Failed to update group:', err);
+        } catch {
+            console.error('Failed to update group');
         }
     };
 
@@ -83,8 +83,8 @@ function GroupManagementDialog({ open, onClose }) {
             await deleteActivityGroup(id);
             const updated = await fetchActivityGroups();
             setGroups(updated);
-        } catch (err) {
-            console.error('Failed to delete group:', err);
+        } catch {
+            console.error('Failed to delete group');
         }
     };
 

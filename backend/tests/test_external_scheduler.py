@@ -170,7 +170,10 @@ class SchedulerTests(DatabaseTestCase):
                     manager.close.assert_not_called()
 
     def test_disk_reservations_are_processed_at_startup_after_recreating_app(self):
-        with tempfile.TemporaryDirectory() as root, patch('app.get_os_db_path', return_value=str(Path(root) / 'app.db')):
+        # 再起動を再現する際も端末に保存された連携許可や認証情報を参照しない。
+        with tempfile.TemporaryDirectory() as root, \
+                patch('app.get_os_db_path', return_value=str(Path(root) / 'app.db')), \
+                patch('app.dot_integration.connection_directory', return_value=Path(root) / 'integration'):
             def open_app():
                 app = create_app()
                 app.config.update(EXTERNAL_API_TOKEN=TOKEN, DISCORD_RPC_ENABLED=False)

@@ -29,7 +29,7 @@ def install_updater(window, app_provider):
         objc.loadBundle('Sparkle', namespace, bundle_path=str(framework))
         controller_class = objc.lookUpClass('SPUStandardUpdaterController')
     except Exception:
-        logger.exception('更新機能を読み込めませんでした')
+        logger.error('更新機能を読み込めませんでした')
         return
 
     def gate():
@@ -106,7 +106,7 @@ def install_updater(window, app_provider):
             state = gate()
             if state is not None:
                 state.cancel()
-            logger.warning('更新処理を終了しました: %s', error)
+            logger.warning('更新処理を終了しました')
 
     delegate = ChronoloftSparkleDelegate.alloc().init()
     delegate.install_handler = None

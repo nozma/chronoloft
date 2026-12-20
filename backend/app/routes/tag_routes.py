@@ -1,6 +1,7 @@
-from flask import Blueprint, request, jsonify, current_app
+from flask import Blueprint, request, jsonify
 from sqlalchemy.exc import SQLAlchemyError
-from ..models import Tag, db
+from .. import db, internal_error
+from ..models import Tag
 
 tag_bp = Blueprint('tag', __name__)
 
@@ -17,8 +18,7 @@ def get_tags():
             })
         return jsonify(result), 200
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in get_tags: %s", e, exc_info=True)
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @tag_bp.route('/api/tags', methods=['POST'])
 def create_tag():
@@ -33,9 +33,8 @@ def create_tag():
         db.session.commit()
         return jsonify({'message': 'Tag created', 'id': new_tag.id}), 201
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in create_tag: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @tag_bp.route('/api/tags/<int:tag_id>', methods=['PUT'])
 def update_tag(tag_id):
@@ -53,9 +52,8 @@ def update_tag(tag_id):
         db.session.commit()
         return jsonify({'message': 'Tag updated'})
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in update_tag: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @tag_bp.route('/api/tags/<int:tag_id>', methods=['DELETE'])
 def delete_tag(tag_id):
@@ -68,6 +66,5 @@ def delete_tag(tag_id):
         db.session.commit()
         return jsonify({'message': 'Tag deleted'})
     except SQLAlchemyError as e:
-        current_app.logger.error("Error in delete_tag: %s", e, exc_info=True)
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
