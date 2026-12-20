@@ -52,9 +52,10 @@ class DiscordRPCManager:
             except Exception as e:
                 # 接続失敗を接続済みと誤判定せず、次回の再接続を可能にする。
                 self.close(clear=False)
+                # 例外本文に接続先のパス等が含まれても、APIには既存の定型エラーだけを返す。
                 self.last_error = (f'Discordから{DISCORD_HANDSHAKE_TIMEOUT}秒以内に接続応答がありませんでした。'
-                                   if isinstance(e, TimeoutError) else str(e) or type(e).__name__)
-                logger.error("Failed to connect to Discord RPC: %s", e)
+                                   if isinstance(e, TimeoutError) else None)
+                logger.error("Failed to connect to Discord RPC (%s)", type(e).__name__)
 
     def update_presence(self, state, large_text, large_image, application_name=None, recent_minutes=None):
         if self.rpc:
@@ -91,7 +92,7 @@ class DiscordRPCManager:
                     )
             except Exception as e:
                 self.close(clear=False)
-                logger.error("Failed to update Discord RPC: %s", e)
+                logger.error("Failed to update Discord RPC (%s)", type(e).__name__)
                 raise
 
     def close(self, clear=True):
@@ -103,12 +104,12 @@ class DiscordRPCManager:
             if clear:
                 rpc.clear()
         except Exception as e:
-            logger.error("Failed to clear Discord RPC: %s", e)
+            logger.error("Failed to clear Discord RPC (%s)", type(e).__name__)
         finally:
             try:
                 rpc.close()
             except Exception as e:
-                logger.error("Failed to close Discord RPC: %s", e)
+                logger.error("Failed to close Discord RPC (%s)", type(e).__name__)
                 # 接続前の失敗などでライブラリの終了処理が中断してもループを解放する。
                 if getattr(rpc, 'loop', None) is not None and not rpc.loop.is_closed():
                     rpc.loop.close()
@@ -126,5 +127,4 @@ def get_discord_manager_for_group(group):
             _instance = DiscordRPCManager(activity_group.client_id)
         return _instance
     else:
-        print(f"No Discord CLIENT_ID set for group {group}.")
         return None

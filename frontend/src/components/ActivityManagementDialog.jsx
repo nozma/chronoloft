@@ -99,8 +99,8 @@ function ActivityManagementDialog({ open, onClose, runningActivityIds = [] }) {
     const handleActivityAdded = async (activityData) => {
         try {
             await createActivity(activityData);
-        } catch (err) {
-            console.error('Failed to add activity:', err);
+        } catch {
+            console.error('Failed to add activity');
         }
     };
 
@@ -113,8 +113,8 @@ function ActivityManagementDialog({ open, onClose, runningActivityIds = [] }) {
     const handleConfirmDelete = async () => {
         try {
             await removeActivity(selectedActivityId);
-        } catch (err) {
-            console.error('Failed to delete activity:', err);
+        } catch {
+            console.error('Failed to delete activity');
         }
         dispatch({ type: 'SET_CONFIRM_DIALOG', payload: false });
         setSelectedActivityId(null);
@@ -149,8 +149,8 @@ function ActivityManagementDialog({ open, onClose, runningActivityIds = [] }) {
         const isActive = nextValue === true || nextValue === 'true';
         try {
             await modifyActivity(activityId, { is_active: isActive });
-        } catch (error) {
-            console.error('Failed to update activity state:', error);
+        } catch {
+            console.error('Failed to update activity state');
         }
     };
 
@@ -394,8 +394,8 @@ function ActivityManagementDialog({ open, onClose, runningActivityIds = [] }) {
                             await refreshActivities();
                             dispatch({ type: 'SET_EDIT_DIALOG', payload: false });
                             setSelectedActivity(null);
-                        } catch (err) {
-                            console.error('Failed to update activity:', err);
+                        } catch {
+                            console.error('Failed to update activity');
                         }
                     }}
                     initialData={selectedActivity}

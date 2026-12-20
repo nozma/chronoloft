@@ -20,8 +20,10 @@ def run():
     root = Path(str(bundle.objectForInfoDictionaryKey_('ChronoloftUpdaterTestRoot')))
     settings = json.loads((root / 'settings.json').read_text())
     # 通常のDBパスを呼び出さず、更新をまたいで同じテスト用DBだけを使う。
-    with patch('backend.app.get_os_db_path', return_value=str(root / 'app.db')):
+    with patch('backend.app.get_os_db_path', return_value=str(root / 'app.db')), \
+            patch('backend.app.dot_integration.connection_directory', return_value=root / 'integration'):
         app = create_app()
+    app.config.update(DISCORD_RPC_ENABLED=False, EXTERNAL_API_TOKEN='')
     with app.app_context():
         db.create_all()
         with db.engine.begin() as connection:

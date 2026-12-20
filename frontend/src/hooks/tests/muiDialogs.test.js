@@ -13,7 +13,7 @@ import { formatStopwatchTime } from '../../utils/stopwatchTime.js';
 import { normalizeDetails } from '../../utils/recordDetails.js';
 import { getRecordStart, formatMinuteInput } from '../../utils/recordTime.js';
 
-function dialogHarness(file, props, { exportName = 'default', modules: overrides = {} } = {}) {
+function dialogHarness(file, props, { exportName = 'default', modules: overrides = {}, logger = console } = {}) {
     const slots = [];
     const effects = [];
     let index = 0;
@@ -66,7 +66,7 @@ function dialogHarness(file, props, { exportName = 'default', modules: overrides
         ...overrides,
     };
     const context = vm.createContext({
-        module: { exports: {} }, Date, setTimeout: () => 0, clearTimeout() {}, console,
+        module: { exports: {} }, Date, setTimeout: () => 0, clearTimeout() {}, console: logger,
         require: name => modules[name] ?? (name.startsWith('@mui/') ? name.split('/').at(-1) : {}),
     });
     const source = readFileSync(new URL(`../../components/${file}.jsx`, import.meta.url), 'utf8')
@@ -315,6 +315,25 @@ test('StopwatchViewの開始時刻エラーは元のメッセージを表示し�
     assert.equal(updates, 1);
 });
 
+
+test('アクティビティの編集と保存で入力データをコンソールに出さない', () => {
+    const logs = [];
+    const saved = [];
+    const ui = dialogHarness('AddActivityDialog', {
+        open: true, onClose() {}, onSubmit: data => saved.push(data),
+        initialData: { name: '試験項目', group_id: 1, tags: [{ id: 7 }], is_active: true },
+    }, {
+        logger: { log: (...args) => logs.push(args) },
+        modules: {
+            '@mui/material/styles': { useTheme: () => ({ palette: { text: { primary: '#000' } } }) },
+            '../utils/activitySearch': { isValidReading },
+        },
+    });
+    ui.find('Button', button => button.children === 'Submit').onClick();
+    assert.equal(saved[0].name, '試験項目');
+    assert.deepEqual([...saved[0].tag_ids], [7]);
+    assert.equal(logs.length, 0);
+});
 
 test('よみがなのIME変換中に閉じても、再表示後は保存できる', () => {
     const ui = dialogHarness('AddActivityDialog', { open: true, onClose() {}, onSubmit() {},

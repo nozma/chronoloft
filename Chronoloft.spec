@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, SPECPATH)
-from scripts.release_macos import load_config, bundle_settings, embed_sparkle
+from scripts.release_macos import load_config, bundle_settings, embed_sparkle, validate_bundle_privacy
 
 release_config = load_config()
 test_root = os.environ.get('CHRONOLOFT_UPDATER_TEST_ROOT')
@@ -27,7 +27,14 @@ a = Analysis(
     ['backend/tests/updater_test_app.py' if test_root else 'main.py'],
     pathex=[SPECPATH],
     binaries=[],
-    datas=[('frontend/dist', 'frontend/dist'), ('backend/migrations', 'backend/migrations'), ('LICENSE', '.')],
+    # ディレクトリごと指定すると、開発時の絶対パスを含むキャッシュも同梱される。
+    datas=[
+        ('frontend/dist', 'frontend/dist'),
+        ('backend/migrations/alembic.ini', 'backend/migrations'),
+        ('backend/migrations/env.py', 'backend/migrations'),
+        ('backend/migrations/versions/*.py', 'backend/migrations/versions'),
+        ('LICENSE', '.'),
+    ],
     hiddenimports=['logging.config'],
     hookspath=[],
     hooksconfig={},
@@ -74,3 +81,5 @@ app = BUNDLE(
     info_plist=bundle_info,
 )
 embed_sparkle(app.name, release_config)
+if not test_root:
+    validate_bundle_privacy(Path(app.name))

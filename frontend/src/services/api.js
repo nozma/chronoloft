@@ -7,7 +7,7 @@ export async function fetchActivityGroups() {
         const data = await response.json();
         return data;
     } catch (error) {
-        console.error('Error fetching activity groups:', error);
+        console.error('Error fetching activity groups');
         throw error;
     }
 }
@@ -22,7 +22,7 @@ export async function addActivityGroup(data) {
         if (!response.ok) throw new Error(`Error: ${response.statusText}`);
         return response.json();
     } catch (error) {
-        console.error('Error adding activity group:', error);
+        console.error('Error adding activity group');
         throw error;
     }
 }
@@ -37,7 +37,7 @@ export async function updateActivityGroup(id, data) {
         if (!response.ok) throw new Error(`Error: ${response.statusText}`);
         return response.json();
     } catch (error) {
-        console.error('Error updating activity group:', error);
+        console.error('Error updating activity group');
         throw error;
     }
 }
@@ -50,7 +50,7 @@ export async function deleteActivityGroup(id) {
         if (!response.ok) throw new Error(`Error: ${response.statusText}`);
         return response.json();
     } catch (error) {
-        console.error('Error deleting activity group:', error);
+        console.error('Error deleting activity group');
         throw error;
     }
 }

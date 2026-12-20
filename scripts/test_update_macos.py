@@ -16,7 +16,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 
-from release_macos import ROOT, SPARKLE_NS, ensure_sparkle, load_config, run, sparkle_directory, version
+from release_macos import ROOT, SPARKLE_NS, archive_bundle, ensure_sparkle, load_config, run, sparkle_directory, version
 
 
 def wait_for(action, timeout=40):
@@ -72,7 +72,7 @@ def main():
     archive = root / 'update.zip'
     if archive.exists():
         archive.unlink()
-    run(['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', new_bundle, archive])
+    archive_bundle(new_bundle, archive)
     signature = run([sparkle_directory(config) / 'bin/sign_update', '--account',
                      config['keychain_account'], '-p', archive], capture=True)
     if args.tamper:

@@ -33,15 +33,15 @@ function readCache() {
         try {
             const value = JSON.parse(localStorage.getItem(`settings.${key}`));
             if (valid(key, value)) settings[key] = value;
-        } catch (error) {
-            console.error('保存済みの設定を読み込めませんでした。', error);
+        } catch {
+            console.error('保存済みの設定を読み込めませんでした。');
         }
     }
     try {
         const name = localStorage.getItem('chronoloft-device-name');
         if (valid('deviceName', name)) settings.deviceName = name;
-    } catch (error) {
-        console.error('保存済みの設定を読み込めませんでした。', error);
+    } catch {
+        console.error('保存済みの設定を読み込めませんでした。');
     }
     return settings;
 }
@@ -63,8 +63,8 @@ function publish(patch) {
                 localStorage.setItem(key === 'deviceName' ? 'chronoloft-device-name' : `settings.${key}`,
                     key === 'deviceName' ? value : JSON.stringify(value));
             }
-        } catch (error) {
-            console.error('設定のキャッシュを保存できませんでした。', error);
+        } catch {
+            console.error('設定のキャッシュを保存できませんでした。');
         }
     }
     listeners.forEach(listener => listener());

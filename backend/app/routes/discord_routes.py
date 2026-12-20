@@ -5,7 +5,7 @@ from threading import RLock
 from datetime import datetime, timedelta, timezone
 import math
 from sqlalchemy import func
-from .. import db
+from .. import db, internal_error
 from ..models import Activity, ActivityGroup, ActivityUnitType, Record, StopwatchSession
 
 discord_bp = Blueprint('discord', __name__)
@@ -86,8 +86,7 @@ def discord_presence_start(data=None):
         DISCORD_SESSIONS[group] = session_id
         return jsonify({'message': 'Discord presence started'}), 200
     except Exception as e:
-        current_app.logger.error("Error in discord_presence: %s", e, exc_info=True)
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)
 
 @discord_bp.route('/api/discord_presence/stop', methods=['POST'])
 @serialized
@@ -107,8 +106,7 @@ def discord_presence_stop(data=None):
             DISCORD_SESSIONS.pop(group, None)
             return jsonify({'message': 'Discord presence stopped'}), 200
         except Exception as e:
-            current_app.logger.error("Error in discord_presence: %s", e, exc_info=True)
-            return jsonify({'error': str(e)}), 500
+            return internal_error(e)
     return jsonify({'error': 'No manager found'}), 400
 
 @discord_bp.route('/api/discord_presence/status', methods=['GET'])
@@ -149,5 +147,4 @@ def discord_presence_update():
         )
         return jsonify({'message': 'Discord presence updated'}), 200
     except Exception as e:
-        current_app.logger.error("Update failed: %s", e, exc_info=True)
-        return jsonify({'error': str(e)}), 500
+        return internal_error(e)

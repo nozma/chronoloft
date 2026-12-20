@@ -65,8 +65,8 @@ export function ActivityProvider({ children }) {
         try {
             const data = await fetchActivities();
             setActivities(data);
-        } catch (err) {
-            console.error("Failed to fetch activities:", err);
+        } catch {
+            console.error("Failed to fetch activities");
         }
     };
 
@@ -86,7 +86,7 @@ export function ActivityProvider({ children }) {
             await refreshActivities();
             return res;
         } catch (err) {
-            console.error("Failed to create activity:", err);
+            console.error("Failed to create activity");
             throw err; // re-throw for caller
         }
     };
@@ -102,7 +102,7 @@ export function ActivityProvider({ children }) {
             await refreshActivities();
             return res;
         } catch (err) {
-            console.error("Failed to update activity:", err);
+            console.error("Failed to update activity");
             throw err;
         }
     };
@@ -117,7 +117,7 @@ export function ActivityProvider({ children }) {
             await refreshActivities();
             return res;
         } catch (err) {
-            console.error("Failed to delete activity:", err);
+            console.error("Failed to delete activity");
             throw err;
         }
     };

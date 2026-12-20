@@ -58,8 +58,8 @@ function RecordList() {
         try {
             await deleteRecord(selectedRecordId);
             refreshRecords();
-        } catch (err) {
-            console.error("Failed to delete record:", err);
+        } catch {
+            console.error("Failed to delete record");
         }
         dispatch({ type: 'SET_CONFIRM_DIALOG', payload: false });
         dispatch({ type: 'SET_SELECTED_RECORD_ID', payload: null });
@@ -79,8 +79,8 @@ function RecordList() {
             await updateRecord(recordToEdit.id, updatedData);
             refreshRecords();
             setRecordToEdit(null);
-        } catch (error) {
-            console.error("Failed to update record:", error);
+        } catch {
+            console.error("Failed to update record");
         }
     };
 

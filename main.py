@@ -23,7 +23,7 @@ def apply_all_migrations(app):
             upgrade(directory=migrations_dir)
             print("[apply_all_migrations] DB is now up-to-date.")
         except Exception as e:
-            print(f"[apply_all_migrations] Migration failed: {e}")
+            app.logger.error("Migration failed (%s)", type(e).__name__)
 
 
 def find_free_port(preferred_port=5180):
@@ -66,7 +66,6 @@ def run_flask(port):
     register_connection(app, port)
     from backend.app.external_scheduler import start_external_scheduler
     start_external_scheduler(app)
-    print(app.instance_path)
     # LAN設定がオフの場合、認証処理が外部端末からの全アクセスを拒否する。
     app.config['LAN_PORT'] = port
     app.run(host='0.0.0.0', port=port)
@@ -199,7 +198,7 @@ def configure_macos_window(window):
             if device_id := desktop_state.get('device_id'):
                 window._menubar.bind_device(device_id)
         except Exception:
-            logging.getLogger(__name__).exception('メニューバーを初期化できませんでした')
+            logging.getLogger(__name__).error('メニューバーを初期化できませんでした')
     AppHelper.callAfter(install_desktop_controls)
 
 

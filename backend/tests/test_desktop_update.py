@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 import uuid
 import xml.etree.ElementTree as ET
+import zipfile
 
 from test_backend import DatabaseTestCase
 
@@ -113,6 +114,49 @@ class DesktopTerminationTests(unittest.TestCase):
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.config = release.load_config()
+
+    def test_bundle_and_zip_reject_local_data_without_echoing_it(self):
+        home = Path('/home/example')
+        for name, data in [
+            ('backend/migrations/__pycache__/env.pyc', b'cache'),
+            ('backend/migrations/versions/test.pyc', b'cache'),
+            ('frontend/dist/.env.local', b'example'),
+            ('frontend/dist/app.db', b'example'),
+            ('__MACOSX/._example', b'example'),
+            ('frontend/dist/example.js', str(home / 'example').encode()),
+            ('backend/migrations/env.py', b'/home/other-example/project'),
+        ]:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory, \
+                    patch.object(Path, 'home', return_value=home):
+                bundle = Path(directory) / 'Chronoloft.app'
+                archive = Path(directory) / 'test.zip'
+                path = bundle / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                with zipfile.ZipFile(archive, 'w') as package:
+                    package.write(path, 'Chronoloft.app/' + name)
+                for check, target in [(release.validate_bundle_privacy, bundle),
+                                      (release.validate_archive_privacy, archive)]:
+                    with self.assertRaises(ValueError) as failure:
+                        check(target)
+                    self.assertNotIn('example', str(failure.exception))
+                    self.assertNotIn(str(home), str(failure.exception))
+
+    def test_resume_checks_contents_even_when_checksum_matches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            archive = output / 'Chronoloft-1.2.0-macos-arm64.zip'
+            with zipfile.ZipFile(archive, 'w') as package:
+                package.writestr('Chronoloft.app/Contents/Resources/backend/migrations/env.pyc', b'cache')
+            feed = output / 'appcast.xml'
+            feed.write_text('<rss/>')
+            manifest = {'version': '1.2.0', 'config_sha256': release.digest(release.CONFIG_PATH),
+                        'commit': 'abc', 'files': {p.name: release.digest(p) for p in (archive, feed)}}
+            (output / 'manifest.json').write_text(json.dumps(manifest))
+            with patch.object(release, 'version', return_value='1.2.0'), \
+                    patch.object(release, 'run', return_value='abc'), \
+                    self.assertRaisesRegex(ValueError, 'キャッシュ'):
+                release.load_release(output, self.config)
 
     def test_dry_run_does_not_access_github_or_publish(self):
         # 公開の有無を検証するテストでは、ビルド環境の導入確認も代替する。
@@ -221,7 +265,8 @@ class ReleaseTests(unittest.TestCase):
                             or args == ['npm', 'run', 'build'] and change_during == 'build'):
                         current = 'commit-B'
                     if args[0] == '/usr/bin/ditto':
-                        Path(args[-1]).write_bytes(b'binary built from commit-A')
+                        with zipfile.ZipFile(args[-1], 'w') as package:
+                            package.writestr('Chronoloft.app/Contents/MacOS/Chronoloft', b'binary built from commit-A')
                     if Path(args[0]).name == 'generate_appcast':
                         (Path(args[-1]) / 'appcast.xml').write_text('<rss/>')
                         if change_during == 'signing':

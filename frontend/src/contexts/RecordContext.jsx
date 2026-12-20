@@ -58,8 +58,8 @@ export function RecordProvider({ children }) {
         try {
             const data = await apiFetchRecords();
             setRecords(data.map((record) => ({ ...record, memo: normalizeDetails(record.memo) })));
-        } catch (error) {
-            console.error("Failed to fetch records:", error);
+        } catch {
+            console.error("Failed to fetch records");
         }
     };
 

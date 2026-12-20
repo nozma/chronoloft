@@ -261,7 +261,8 @@ class ExternalExclusionTests(DatabaseTestCase):
 
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / 'synthetic.db'
-            with patch('app.get_os_db_path', return_value=str(path)):
+            with patch('app.get_os_db_path', return_value=str(path)), \
+                    patch('app.dot_integration.connection_directory', return_value=Path(root) / 'integration'):
                 app = create_app()
             app.config.update(EXTERNAL_API_TOKEN=self.app.config['EXTERNAL_API_TOKEN'], DISCORD_RPC_ENABLED=False)
             try:

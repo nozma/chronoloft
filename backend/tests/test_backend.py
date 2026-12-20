@@ -203,12 +203,34 @@ class RecordTests(DatabaseTestCase):
         ]
         for operation in operations:
             with self.subTest(operation=operation), patch.object(db.session, 'commit', side_effect=SQLAlchemyError('テスト用障害')):
-                with self.assertLogs(self.app.logger, level='ERROR'):
-                    self.assertEqual(operation().status_code, 500)
+                with self.assertLogs(self.app.logger, level='ERROR') as logs:
+                    response = operation()
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual(response.json, {'error': 'An internal error occurred.'})
+                self.assertNotIn('テスト用障害', ''.join(logs.output))
+                self.assertTrue(all(record.exc_info is None for record in logs.records))
             db.session.expire_all()
             self.assertEqual(Record.query.count(), 1)
             self.assertEqual(db.session.get(Record, record_id).memo, '資料を読む')
         self.assertEqual(self.client.put(f'/api/records/{record_id}', json={'memo': '復旧'}).status_code, 200)
+
+    def test_database_errors_do_not_expose_input_or_sql(self):
+        # 実際にSQLiteの書き込みを失敗させ、SQL引数と例外本文の両方を検査する。
+        db.session.connection().exec_driver_sql(
+            f"CREATE TRIGGER fail_write BEFORE INSERT ON {Record.__tablename__} "
+            "BEGIN SELECT RAISE(FAIL, 'simulated database error'); END")
+        db.session.commit()
+        for endpoint, data in [
+            ('records', {'activity_id': self.activity_id, 'value': 5, 'memo': 'sample-private-memo'}),
+            ('activity_groups', {'name': '学習', 'client_id': 'sample-private-id'}),
+        ]:
+            with self.subTest(endpoint=endpoint), self.assertLogs(self.app.logger, level='ERROR') as logs:
+                response = self.client.post('/api/' + endpoint, json=data)
+            self.assertEqual(response.status_code, 500)
+            self.assertEqual(response.json, {'error': 'An internal error occurred.'})
+            for fragment in ('sample-private', 'simulated database error', 'INSERT INTO', 'Traceback'):
+                self.assertNotIn(fragment, ''.join(logs.output))
+        self.assertEqual(Record.query.count(), 0)
 
 
 class DiscordRouteTests(DatabaseTestCase):
@@ -286,10 +308,12 @@ class DiscordRouteTests(DatabaseTestCase):
 
     def test_failed_connection_does_not_register_session_or_block_retry(self):
         with patch.object(rpc_module, 'Presence') as presence:
-            presence.return_value.connect.side_effect = RuntimeError('Discord未起動')
-            with self.assertLogs(rpc_module.logger, level='ERROR'):
+            presence.return_value.connect.side_effect = RuntimeError('sample-private-connection')
+            with self.assertLogs(rpc_module.logger, level='ERROR') as logs:
                 response = self.client.post('/api/discord_presence/start', json={'group': '学習'})
             self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json, {'error': 'Failed to connect to Discord'})
+            self.assertNotIn('sample-private-connection', ''.join(logs.output))
             self.assertEqual(discord_routes.DISCORD_MANAGERS, {})
             self.assertEqual(self.client.get('/api/discord_presence/status').json, {'connected': False})
             presence.return_value.update.assert_not_called()
@@ -326,8 +350,11 @@ class DiscordRouteTests(DatabaseTestCase):
         data = {'group': '学習', 'session_id': 'first'}
         with patch.object(rpc_module, 'Presence') as presence:
             presence.return_value.update.side_effect = RuntimeError('切断')
-            with self.assertLogs(level='ERROR'):
-                self.assertEqual(self.client.post('/api/discord_presence/start', json=data).status_code, 500)
+            with self.assertLogs(level='ERROR') as logs:
+                response = self.client.post('/api/discord_presence/start', json=data)
+            self.assertEqual(response.status_code, 500)
+            self.assertEqual(response.json, {'error': 'An internal error occurred.'})
+            self.assertNotIn('切断', ''.join(logs.output))
             self.assertEqual(self.client.get('/api/discord_presence/status').json, {'connected': False})
             presence.return_value.update.side_effect = None
             self.assertEqual(self.client.post('/api/discord_presence/start', json=data).status_code, 200)

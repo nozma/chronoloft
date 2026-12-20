@@ -31,8 +31,8 @@ export default function usePersistentReducer(reducer, initialState, storageKey) 
         try {
             localStorage.setItem(storageKey, JSON.stringify(state));
             localStorage.setItem(`${storageKey}:v`, SCHEMA_VERSION);  // ★ バージョン書き込み
-        } catch (e) {
-            console.error('Failed to persist UI state:', e);
+        } catch {
+            console.error('Failed to persist UI state');
         }
     }, [state, storageKey]);
 
