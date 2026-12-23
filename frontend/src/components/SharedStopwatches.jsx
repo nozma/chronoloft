@@ -98,7 +98,7 @@ function SessionCard({ item, own, now, busy, openConfirm, needsConfirmation, run
         discordConnected: item.discord_connected,
         complete: () => run(async () => {
             const current = await savedItem();
-            return needsConfirmation(current) ? openConfirm(current) : operateStopwatch(current, 'complete');
+            return needsConfirmation ? openConfirm(current) : operateStopwatch(current, 'complete');
         }),
         cancel: () => {
             // 確認中は自動保存を止め、既に始まった保存だけ完了を待つ。
@@ -279,7 +279,7 @@ const SharedStopwatches = forwardRef(function SharedStopwatches(props, ref) {
         });
     };
     const startsInFuture = item => item.started_at > Date.now() + (state.offset ?? 0);
-    const needsConfirmation = item => recordSaveMode === 'confirm' || startsInFuture(item);
+    const needsConfirmation = recordSaveMode === 'confirm';
     const openConfirm = async (item, next = null, quit = false) => {
         const result = item.status === 'confirming' ? { item } : await operateStopwatch(item, 'confirm');
         // 一覧の再取得で項目オブジェクトが変わっても、確認中の入力を初期化しない。
@@ -318,7 +318,7 @@ const SharedStopwatches = forwardRef(function SharedStopwatches(props, ref) {
                     return;
                 }
             } finally { quittingAfterSave.current = false; }
-        } else if (action === 'complete' && startsInFuture(quitItem)) {
+        } else if (action === 'complete' && needsConfirmation && startsInFuture(quitItem)) {
             await openConfirm(quitItem, null, true);
             setQuitItem(null);
             return;
@@ -336,7 +336,7 @@ const SharedStopwatches = forwardRef(function SharedStopwatches(props, ref) {
             if (main?.activity_id === activity.id) return;
             if (main) {
                 const current = await drafts.current[main.id]?.() || main;
-                if (needsConfirmation(current)) return openConfirm(current, activity);
+                if (needsConfirmation) return openConfirm(current, activity);
                 await operateStopwatch(current, 'complete');
             }
             await start(activity);

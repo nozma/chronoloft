@@ -52,6 +52,18 @@ class SchedulerTests(DatabaseTestCase):
         item = db.session.get(StopwatchSession, response.json['item']['session_id'])
         self.assertEqual(item.started_at, self.base)
 
+    def test_scheduled_finish_during_countdown_closes_without_saving(self):
+        end = dt.datetime.fromtimestamp(self.base / 1000 + 60, dt.timezone.utc).replace(tzinfo=None)
+        db.session.add(Record(activity_id=self.activity_id, value=5, created_at=end))
+        db.session.commit()
+        timer = self.timer()
+        self.assertEqual(schedule(self.app, 'finish', 'finish', self.base, session_id=timer['id']).status_code, 201)
+        run_scheduler_cycle(self.app, now=self.base)
+        self.assertEqual(len(self.entries('done')), 1)
+        item = db.session.get(StopwatchSession, timer['id'])
+        self.assertEqual((item.status, item.record_id), ('completed', None))
+        self.assertEqual((Record.query.one().value, Record.query.one().created_at), (5, end))
+
     def test_catch_up_orders_start_and_exact_finish_and_keeps_retries_idempotent(self):
         created = schedule(self.app, 'start', 'start', self.base, activity_id=self.activity_id)
         self.assertEqual(created.status_code, 201, created.json)
