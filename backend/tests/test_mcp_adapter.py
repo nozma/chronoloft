@@ -94,10 +94,12 @@ class McpToolsTests(unittest.TestCase):
                         return json.loads(message.text)
 
                     activity, = (await call('search_activities', query='どくしょ'))['items']
-                    started = (await call('start_activity', activity_id=activity['id'], idempotency_key='mcp-start'))['item']
+                    started = (await call('start_activity', activity_id=activity['id'], idempotency_key='mcp-start',
+                                          started_at='2026-01-01T09:00:00Z'))['item']
                     active, = (await call('get_active_sessions'))['items']
                     self.assertEqual(active['id'], started['id'])
-                    await call('finish_activity', session_id=active['id'], revision=active['revision'])
+                    await call('finish_activity', session_id=active['id'], revision=active['revision'],
+                               ended_at='2026-01-01T09:15:00Z')
                     self.assertEqual((await call('get_active_sessions'))['items'], [])
                     arguments = dict(activity_id=activity['id'], value=15, idempotency_key='mcp-record')
                     self.assertEqual(await call('create_record', **arguments), await call('create_record', **arguments))

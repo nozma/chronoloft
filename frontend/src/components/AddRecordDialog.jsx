@@ -170,6 +170,10 @@ function AddRecordDialog({
                     recordData.value = initialValue ?? 0;
                     recordData.created_at = initialDate;
                 }
+                if (recordData.value <= 0) {
+                    await showAlert(t("Duration must be greater than zero."));
+                    return false;
+                }
                 await onSubmit(recordData);
             }
             onClose();

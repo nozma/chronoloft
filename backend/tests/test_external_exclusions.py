@@ -122,15 +122,16 @@ class ExternalExclusionTests(DatabaseTestCase):
         group_id = db.session.get(Activity, self.activity_id).group_id
         data = {'name': '作成後に除外', 'group_id': group_id, 'unit': 'minutes'}
         created = self.call('POST', '/activities', data).json['item']
-        started = self.call('POST', '/sessions', {'activity_id': self.activity_id}, key='start').json['item']
+        start = {'activity_id': self.activity_id, 'started_at': '2026-01-01T09:00:00Z'}
+        started = self.call('POST', '/sessions', start, key='start').json['item']
         finished = self.call('POST', '/sessions/' + started['id'] + '/finish',
-                             {'revision': started['revision']}).json['item']
+                             {'revision': started['revision'], 'ended_at': '2026-01-01T09:15:00Z'}).json['item']
+        self.assertIsNotNone(finished['record_id'])
         db.session.get(Record, finished['record_id']).activity_id = created['id']
         db.session.get(LocalSetting, 'activityExclusions').value = {str(created['id']): True}
         db.session.commit()
         self.assertEqual(self.call('POST', '/activities', data).status_code, 409)
-        self.assertEqual(self.call('POST', '/sessions', {'activity_id': self.activity_id},
-                         key='start').status_code, 404)
+        self.assertEqual(self.call('POST', '/sessions', start, key='start').status_code, 404)
         self.assertEqual(self.call('POST', '/sessions/' + started['id'] + '/finish',
                          {'revision': finished['revision']}).status_code, 404)
 
@@ -185,9 +186,11 @@ class ExternalExclusionTests(DatabaseTestCase):
         hidden = Activity(name='除外された計測元', group_id=1, unit=ActivityUnitType.MINUTES)
         db.session.add(hidden)
         db.session.commit()
-        session = self.call('POST', '/sessions', {'activity_id': hidden.id}).json['item']
+        session = self.call('POST', '/sessions', {'activity_id': hidden.id,
+                            'started_at': '2026-01-01T09:00:00Z'}).json['item']
         finished = self.call('POST', '/sessions/' + session['id'] + '/finish',
-                             {'revision': session['revision']}).json['item']
+                             {'revision': session['revision'], 'ended_at': '2026-01-01T09:15:00Z'}).json['item']
+        self.assertIsNotNone(finished['record_id'])
         record = db.session.get(Record, finished['record_id'])
         record.activity_id = self.activity_id
         db.session.get(LocalSetting, 'activityExclusions').value = {str(hidden.id): True}
